@@ -95,8 +95,8 @@ export function CommercialKPIsBar({ kpis, activeFilter, onSelectFilter }: Commer
             onClick={() => onSelectFilter(isActive ? 'all' : c.id)}
             className={`p-3 sm:p-3.5 rounded-2xl border transition-all text-left flex flex-col justify-between cursor-pointer ${
               isActive
-                ? `${c.activeBg} shadow-lg shadow-black/40 ring-2 ring-rose-500/40`
-                : `bg-zinc-900/60 ${c.border} text-zinc-300 hover:bg-zinc-800/60`
+                ? `${c.activeBg} shadow-md ring-2 ring-rose-500/40`
+                : `bg-white dark:bg-zinc-900/60 ${c.border} text-zinc-800 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 shadow-xs`
             }`}
           >
             <div className="flex items-center justify-between gap-1 mb-2">
@@ -108,7 +108,7 @@ export function CommercialKPIsBar({ kpis, activeFilter, onSelectFilter }: Commer
               </span>
             </div>
             <div>
-              <p className="text-xs font-semibold leading-tight">{c.label}</p>
+              <p className="text-xs font-semibold leading-tight text-zinc-900 dark:text-zinc-100">{c.label}</p>
               <p className="text-[10px] text-zinc-500 mt-0.5 font-medium">{c.sub}</p>
             </div>
           </button>
