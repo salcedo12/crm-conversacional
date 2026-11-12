@@ -252,10 +252,10 @@ export function CommercialLeadsTable({
                           onClick={() => setStageDropdownOpen(isStageOpen ? null : lead.id)}
                           disabled={isBusy}
                           title="Haz clic para cambiar la etapa del prospecto"
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border hover:opacity-85 transition-colors cursor-pointer max-w-[150px] ${stageColorClass}`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border hover:opacity-85 transition-colors cursor-pointer max-w-[160px] shadow-2xs ${stageColorClass}`}
                         >
                           <span className="truncate">{lead.pipelineStageLabel || currentStageConfig?.label || 'Prospecto'}</span>
-                          <ChevronDown size={11} className={isNoInteresado ? 'text-rose-400 shrink-0' : 'text-emerald-400 shrink-0'} />
+                          <ChevronDown size={11} className="shrink-0 opacity-80" />
                         </button>
 
                         {/* Menú Flotante de Etapas */}

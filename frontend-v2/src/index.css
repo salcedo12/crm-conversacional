@@ -320,6 +320,46 @@ html.light [class*="bg-green-950"],
   border-color: #bbf7d0 !important;
 }
 
+html.light .bg-cyan-950,
+html.light [class*="bg-cyan-950"],
+[data-theme="light"] .bg-cyan-950,
+[data-theme="light"] [class*="bg-cyan-950"] {
+  background-color: #ecfeff !important;
+  border-color: #a5f3fc !important;
+}
+
+html.light .bg-orange-950,
+html.light [class*="bg-orange-950"],
+[data-theme="light"] .bg-orange-950,
+[data-theme="light"] [class*="bg-orange-950"] {
+  background-color: #fff7ed !important;
+  border-color: #fed7aa !important;
+}
+
+html.light .bg-yellow-950,
+html.light [class*="bg-yellow-950"],
+[data-theme="light"] .bg-yellow-950,
+[data-theme="light"] [class*="bg-yellow-950"] {
+  background-color: #fefce8 !important;
+  border-color: #fef08a !important;
+}
+
+html.light .bg-teal-950,
+html.light [class*="bg-teal-950"],
+[data-theme="light"] .bg-teal-950,
+[data-theme="light"] [class*="bg-teal-950"] {
+  background-color: #f0fdfa !important;
+  border-color: #99f6e4 !important;
+}
+
+html.light .bg-red-950,
+html.light [class*="bg-red-950"],
+[data-theme="light"] .bg-red-950,
+[data-theme="light"] [class*="bg-red-950"] {
+  background-color: #fef2f2 !important;
+  border-color: #fecdd3 !important;
+}
+
 html.light .bg-indigo-950,
 html.light [class*="bg-indigo-950"],
 html.light .bg-violet-950,
@@ -579,7 +619,11 @@ html.light select:focus,
   box-shadow: 0 0 0 2px rgba(183, 135, 28, 0.2) !important;
 }
 
-/* Badges y Chips de Estado Adaptados */
+/* ==========================================================================
+   Badges, Chips de Estado y Etapas del Embudo en Modo Claro (WCAG AAA)
+   ========================================================================== */
+
+/* 1. Amber (Citas, Programados, Pendientes) */
 html.light .text-amber-300,
 html.light .text-amber-400,
 html.light .text-amber-200,
@@ -592,13 +636,25 @@ html.light .text-amber-200,
 html.light .bg-amber-500\/20,
 html.light .bg-amber-500\/15,
 html.light .bg-amber-500\/10,
+html.light .bg-amber-500\/5,
 [data-theme="light"] .bg-amber-500\/20,
 [data-theme="light"] .bg-amber-500\/15,
-[data-theme="light"] .bg-amber-500\/10 {
-  background-color: rgba(183, 135, 28, 0.12) !important;
-  border-color: rgba(183, 135, 28, 0.3) !important;
+[data-theme="light"] .bg-amber-500\/10,
+[data-theme="light"] .bg-amber-500\/5 {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
 }
 
+html.light .border-amber-500\/30,
+html.light .border-amber-500\/40,
+html.light .border-amber-500\/20,
+[data-theme="light"] .border-amber-500\/30,
+[data-theme="light"] .border-amber-500\/40,
+[data-theme="light"] .border-amber-500\/20 {
+  border-color: #fde68a !important;
+}
+
+/* 2. Emerald / Green (Separación, Firma, Activos) */
 html.light .text-emerald-300,
 html.light .text-emerald-400,
 html.light .text-emerald-200,
@@ -634,6 +690,17 @@ html.light .bg-green-500\/5,
   border-color: #bbf7d0 !important;
 }
 
+html.light .border-emerald-500\/30,
+html.light .border-emerald-500\/40,
+html.light .border-green-500\/40,
+html.light .border-green-500\/30,
+[data-theme="light"] .border-emerald-500\/30,
+[data-theme="light"] .border-emerald-500\/40,
+[data-theme="light"] .border-green-500\/40,
+[data-theme="light"] .border-green-500\/30 {
+  border-color: #bbf7d0 !important;
+}
+
 html.light .bg-emerald-400,
 html.light .bg-green-400,
 [data-theme="light"] .bg-emerald-400,
@@ -641,15 +708,18 @@ html.light .bg-green-400,
   background-color: #16a34a !important;
 }
 
+/* 3. Rose / Red (No Interesado, Descarte, Falta Seguimiento) */
 html.light .text-rose-300,
 html.light .text-rose-400,
 html.light .text-rose-200,
+html.light .text-red-300,
 html.light .text-red-400,
 [data-theme="light"] .text-rose-300,
 [data-theme="light"] .text-rose-400,
 [data-theme="light"] .text-rose-200,
+[data-theme="light"] .text-red-300,
 [data-theme="light"] .text-red-400 {
-  color: #991b1b !important;
+  color: #991b1b !important; /* Rojo 800 de alto contraste */
 }
 
 html.light .bg-rose-500\/30,
@@ -657,6 +727,8 @@ html.light .bg-rose-500\/25,
 html.light .bg-rose-500\/20,
 html.light .bg-rose-500\/15,
 html.light .bg-rose-500\/10,
+html.light .bg-red-500\/15,
+html.light .bg-red-500\/10,
 html.light .bg-rose-950\/70,
 html.light .bg-rose-950\/80,
 [data-theme="light"] .bg-rose-500\/30,
@@ -664,21 +736,118 @@ html.light .bg-rose-950\/80,
 [data-theme="light"] .bg-rose-500\/20,
 [data-theme="light"] .bg-rose-500\/15,
 [data-theme="light"] .bg-rose-500\/10,
+[data-theme="light"] .bg-red-500\/15,
+[data-theme="light"] .bg-red-500\/10,
 [data-theme="light"] .bg-rose-950\/70,
 [data-theme="light"] .bg-rose-950\/80 {
   background-color: #fef2f2 !important;
   border-color: #fecdd3 !important;
 }
 
+html.light .border-rose-500\/30,
+html.light .border-rose-500\/40,
+html.light .border-red-500\/30,
+[data-theme="light"] .border-rose-500\/30,
+[data-theme="light"] .border-rose-500\/40,
+[data-theme="light"] .border-red-500\/30 {
+  border-color: #fecdd3 !important;
+}
+
+/* 4. Cyan (Etapa: Contactado) */
+html.light .text-cyan-300,
+html.light .text-cyan-400,
+html.light .text-cyan-200,
+[data-theme="light"] .text-cyan-300,
+[data-theme="light"] .text-cyan-400,
+[data-theme="light"] .text-cyan-200 {
+  color: #0e7490 !important; /* Cyan 700 - Contraste nítido */
+}
+
+html.light .bg-cyan-500\/15,
+html.light .bg-cyan-500\/10,
+html.light .bg-cyan-500\/20,
+[data-theme="light"] .bg-cyan-500\/15,
+[data-theme="light"] .bg-cyan-500\/10,
+[data-theme="light"] .bg-cyan-500\/20 {
+  background-color: #ecfeff !important; /* Cyan 50 */
+  border-color: #a5f3fc !important; /* Cyan 200 */
+}
+
+html.light .border-cyan-500\/30,
+html.light .border-cyan-500\/20,
+[data-theme="light"] .border-cyan-500\/30,
+[data-theme="light"] .border-cyan-500\/20 {
+  border-color: #a5f3fc !important;
+}
+
+/* 5. Orange (Etapa: Cotización) */
+html.light .text-orange-300,
+html.light .text-orange-400,
+html.light .text-orange-200,
+[data-theme="light"] .text-orange-300,
+[data-theme="light"] .text-orange-400,
+[data-theme="light"] .text-orange-200 {
+  color: #c2410c !important; /* Orange 700 - Alto contraste */
+}
+
+html.light .bg-orange-500\/15,
+html.light .bg-orange-500\/10,
+html.light .bg-orange-500\/20,
+[data-theme="light"] .bg-orange-500\/15,
+[data-theme="light"] .bg-orange-500\/10,
+[data-theme="light"] .bg-orange-500\/20 {
+  background-color: #fff7ed !important; /* Orange 50 */
+  border-color: #fed7aa !important; /* Orange 200 */
+}
+
+html.light .border-orange-500\/30,
+html.light .border-orange-500\/20,
+[data-theme="light"] .border-orange-500\/30,
+[data-theme="light"] .border-orange-500\/20 {
+  border-color: #fed7aa !important;
+}
+
+/* 6. Yellow (Etapa: Visita Realizada) */
+html.light .text-yellow-300,
+html.light .text-yellow-400,
+html.light .text-yellow-200,
+[data-theme="light"] .text-yellow-300,
+[data-theme="light"] .text-yellow-400,
+[data-theme="light"] .text-yellow-200 {
+  color: #a16207 !important; /* Yellow 700 / Ocre oscuro */
+}
+
+html.light .bg-yellow-500\/15,
+html.light .bg-yellow-500\/10,
+html.light .bg-yellow-500\/20,
+[data-theme="light"] .bg-yellow-500\/15,
+[data-theme="light"] .bg-yellow-500\/10,
+[data-theme="light"] .bg-yellow-500\/20 {
+  background-color: #fefce8 !important; /* Yellow 50 */
+  border-color: #fef08a !important; /* Yellow 200 */
+}
+
+html.light .border-yellow-500\/30,
+html.light .border-yellow-500\/20,
+[data-theme="light"] .border-yellow-500\/30,
+[data-theme="light"] .border-yellow-500\/20 {
+  border-color: #fef08a !important;
+}
+
+/* 7. Sky & Blue (Etapa: Envío de Info y Prospecto) */
 html.light .text-sky-300,
 html.light .text-sky-400,
+html.light .text-sky-200,
 html.light .text-blue-300,
-html.light .text-blue-100,
+html.light .text-blue-400,
+html.light .text-blue-200,
 [data-theme="light"] .text-sky-300,
 [data-theme="light"] .text-sky-400,
+[data-theme="light"] .text-sky-200,
 [data-theme="light"] .text-blue-300,
-[data-theme="light"] .text-blue-100 {
-  color: #0369a1 !important;
+[data-theme="light"] .text-blue-400,
+[data-theme="light"] .text-blue-200 {
+  color: #0369a1 !important; /* Sky 700 */
 }
 
 html.light .bg-sky-500\/30,
@@ -686,15 +855,82 @@ html.light .bg-sky-500\/25,
 html.light .bg-sky-500\/20,
 html.light .bg-sky-500\/15,
 html.light .bg-sky-500\/10,
+html.light .bg-blue-500\/15,
+html.light .bg-blue-500\/10,
 html.light .bg-blue-600\/20,
 [data-theme="light"] .bg-sky-500\/30,
 [data-theme="light"] .bg-sky-500\/25,
 [data-theme="light"] .bg-sky-500\/20,
 [data-theme="light"] .bg-sky-500\/15,
 [data-theme="light"] .bg-sky-500\/10,
+[data-theme="light"] .bg-blue-500\/15,
+[data-theme="light"] .bg-blue-500\/10,
 [data-theme="light"] .bg-blue-600\/20 {
   background-color: #f0f9ff !important;
   border-color: #bae6fd !important;
+}
+
+html.light .border-sky-500\/30,
+html.light .border-sky-500\/20,
+html.light .border-blue-500\/30,
+[data-theme="light"] .border-sky-500\/30,
+[data-theme="light"] .border-sky-500\/20,
+[data-theme="light"] .border-blue-500\/30 {
+  border-color: #bae6fd !important;
+}
+
+/* 8. Teal (Etapa: Negociación) */
+html.light .text-teal-300,
+html.light .text-teal-400,
+html.light .text-teal-200,
+[data-theme="light"] .text-teal-300,
+[data-theme="light"] .text-teal-400,
+[data-theme="light"] .text-teal-200 {
+  color: #0f766e !important; /* Teal 700 */
+}
+
+html.light .bg-teal-500\/15,
+html.light .bg-teal-500\/10,
+html.light .bg-teal-500\/20,
+[data-theme="light"] .bg-teal-500\/15,
+[data-theme="light"] .bg-teal-500\/10,
+[data-theme="light"] .bg-teal-500\/20 {
+  background-color: #f0fdfa !important; /* Teal 50 */
+  border-color: #99f6e4 !important; /* Teal 200 */
+}
+
+html.light .border-teal-500\/30,
+html.light .border-teal-500\/20,
+[data-theme="light"] .border-teal-500\/30,
+[data-theme="light"] .border-teal-500\/20 {
+  border-color: #99f6e4 !important;
+}
+
+/* 9. Purple & Violet */
+html.light .text-purple-300,
+html.light .text-purple-400,
+html.light .text-violet-300,
+html.light .text-violet-400,
+[data-theme="light"] .text-purple-300,
+[data-theme="light"] .text-purple-400,
+[data-theme="light"] .text-violet-300,
+[data-theme="light"] .text-violet-400 {
+  color: #6d28d9 !important; /* Violet 700 */
+}
+
+html.light .bg-purple-500\/15,
+html.light .bg-violet-500\/15,
+[data-theme="light"] .bg-purple-500\/15,
+[data-theme="light"] .bg-violet-500\/15 {
+  background-color: #f5f3ff !important;
+  border-color: #ddd6fe !important;
+}
+
+html.light .border-purple-500\/30,
+html.light .border-violet-500\/30,
+[data-theme="light"] .border-purple-500\/30,
+[data-theme="light"] .border-violet-500\/30 {
+  border-color: #ddd6fe !important;
 }
 
 /* Burbujas de Chat en Modo Claro */
