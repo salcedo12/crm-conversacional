@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   X, Filter, RotateCcw, Check, Users, Building, Calendar,
   Clock, Flame, ShieldAlert,
@@ -33,6 +33,12 @@ export function PipelineFilterDrawer({
   isAdmin = false,
 }: PipelineFilterDrawerProps) {
   const [localFilters, setLocalFilters] = useState<PipelineFilterOptions>(filters);
+
+  useEffect(() => {
+    if (isOpen) {
+      setLocalFilters(filters);
+    }
+  }, [isOpen, filters]);
 
   if (!isOpen) return null;
 
