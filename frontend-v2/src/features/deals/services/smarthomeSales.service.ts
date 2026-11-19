@@ -76,6 +76,61 @@ const _download = httpsCallable<
 >(functions, 'downloadSmartHomeFile');
 const _ignore = httpsCallable<{ companyId: string; moduleId: string; ignored: boolean }, { ok: true }>(functions, 'setSmartHomeSaleIgnored');
 
+export interface SandboxBuyerInput {
+  personKind:           'natural' | 'juridica';
+  firstNames:           string;
+  lastNames:            string;
+  identificationKind:   'CC' | 'CE' | 'NIT' | 'PAS' | 'PPT' | 'TI';
+  identificationNumber: string;
+  expeditionCity:       string;
+  expeditionCountry?:    string;
+  expeditionDate:       string;
+  maritalStatus?:       'soltero' | 'casado' | 'union_libre' | 'divorciado' | 'viudo' | 'separado';
+  residenceCity:        string;
+  residenceCountry?:    string;
+  address:              string;
+  mobile:               string;
+  email:                string;
+}
+
+export interface GenerateSmartHomeTestDocInput {
+  companyId:   string;
+  kind:        'preventa' | 'promesa';
+  format:      'pdf' | 'docx';
+  advisorName: string;
+  issuedDate?: string;
+  lot: {
+    projectId: string;
+    sector:    string;
+    lotNumber: string;
+    lotCode:   string;
+    areaM2:    number;
+    corner:    boolean;
+  };
+  buyers: SandboxBuyerInput[];
+  plan: {
+    landValue:  number;
+    termMonths: number;
+    benefit:    number;
+    severance:  { fundName: string; amount: number } | null;
+    rows:       Array<{ kind: 'separacion' | 'ordinaria' | 'extraordinaria' | 'bono'; count: number; amount: number; firstDate: string }>;
+    referredBy?: string;
+    notes?:      string;
+  };
+}
+
+const _generateTestDoc = httpsCallable<
+  GenerateSmartHomeTestDocInput,
+  { fileName: string; mimeType: string; base64: string }
+>(functions, 'generateSmartHomeTestDocument', { timeout: 120_000 });
+
+export async function generateSmartHomeTestDocument(input: GenerateSmartHomeTestDocInput): Promise<SmartHomeFileBlob> {
+  const { fileName, mimeType, base64 } = (await _generateTestDoc(input)).data;
+  const kind = previewKind(mimeType, fileName);
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return { blob: new Blob([bytes], { type: mimeType }), fileName, contentType: mimeType, kind };
+}
+
 export async function listSmartHomeSales(companyId: string): Promise<SmartHomeSalesResult> {
   return (await _list({ companyId })).data;
 }

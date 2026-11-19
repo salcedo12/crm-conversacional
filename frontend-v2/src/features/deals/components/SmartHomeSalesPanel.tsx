@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BadgeDollarSign, CalendarDays, Download, Eye, EyeOff, ExternalLink, FileText, Filter, Loader2, MapPin,
+  BadgeDollarSign, CalendarDays, Download, Eye, EyeOff, ExternalLink, FileText, Filter, FlaskConical, Loader2, MapPin,
   Paperclip, Phone, RefreshCw, RotateCcw, Search, UserRound, X,
 } from 'lucide-react';
+import { SmartHomeContractSandboxModal } from './SmartHomeContractSandboxModal';
 import {
   fetchSmartHomeFile, saveBlob, setSmartHomeSaleIgnored, smartHomeFilesUrl,
   type InventoryOnlySale, type SmartHomeFileBlob, type SmartHomeSale,
@@ -232,6 +233,7 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
   onChanged: (sale: SmartHomeSale) => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const [testingContract, setTestingContract] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [preview, setPreview] = useState<(SmartHomeFileBlob & { url: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -360,16 +362,32 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
           </section>
         </div>
 
-        {isAdmin && (
-          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 p-4">
-            {error && <p className="mr-auto text-xs text-red-300">{error}</p>}
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 p-4">
+          {error && <p className="mr-auto text-xs text-red-300">{error}</p>}
+          <button
+            type="button"
+            onClick={() => setTestingContract(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <FlaskConical size={14} /> Probar contrato y promesa
+          </button>
+          {isAdmin && (
             <button onClick={() => void toggleIgnored()} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50">
               {saving ? <Loader2 size={13} className="animate-spin" /> : sale.ignored ? <RotateCcw size={13} /> : <EyeOff size={13} />}
               {sale.ignored ? 'Contar como venta real' : 'Marcar como prueba'}
             </button>
-          </footer>
-        )}
+          )}
+        </footer>
       </div>
+
+      {testingContract && (
+        <SmartHomeContractSandboxModal
+          companyId={companyId}
+          sale={sale}
+          isAdmin={isAdmin}
+          onClose={() => setTestingContract(false)}
+        />
+      )}
 
       {preview && (
         <div className="fixed inset-0 z-[60] flex flex-col bg-black/90 p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}>

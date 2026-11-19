@@ -74,7 +74,13 @@ export {
   downloadDealExtraSignaturePdf,
   getDocuBlockCities,
 } from './http/dealSignature.function';
-export { listSmartHomeSales, syncSmartHomeSalesNow, setSmartHomeSaleIgnored, downloadSmartHomeFile } from './http/smarthomeSales.function';
+export {
+  listSmartHomeSales,
+  syncSmartHomeSalesNow,
+  setSmartHomeSaleIgnored,
+  downloadSmartHomeFile,
+  generateSmartHomeTestDocument,
+} from './http/smarthomeSales.function';
 export { listLeadsPage }             from './http/leads.function';
 export {
   getAiConfigCallable   as getAiConfig,
