@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Eye, FileText, FlaskConical, Plus, Trash2, Users, X } from 'lucide-react';
 import { Button } from '@/shared/components/Button';
 import { DealField as Field, DealSheet, DealSheetFooter, dealInputCls as inputCls } from './DealSheet';
@@ -153,6 +154,18 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
   const [preview, setPreview] = useState<(SmartHomeFileBlob & { url: string; label: string }) | null>(null);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPreview(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [preview]);
 
   const severance = severanceAmount > 0 ? { fundName: severanceFund || 'Porvenir', amount: severanceAmount } : null;
   const summary = useMemo(
@@ -519,12 +532,12 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
         </section>
       </DealSheet>
 
-      {preview && (
+      {preview && createPortal(
         <div
-          className="fixed inset-0 z-[1200] flex flex-col bg-black/90 p-3"
+          className="fixed inset-0 z-[1200] flex flex-col gap-2.5 bg-black/85 p-3 backdrop-blur-sm"
           onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}
         >
-          <header className="mx-auto flex w-full max-w-5xl items-center gap-2 pb-2">
+          <header className="mx-auto flex w-full max-w-5xl items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 shadow-xl">
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-bold uppercase tracking-wider text-sky-400">{preview.label} (comparación SmartHome)</p>
               <p className="truncate text-sm font-semibold text-zinc-100">{preview.fileName}</p>
@@ -545,10 +558,11 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
               <X size={18} />
             </button>
           </header>
-          <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-white">
+          <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-white shadow-2xl">
             <iframe src={preview.url} title={preview.fileName} className="h-full w-full" />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
