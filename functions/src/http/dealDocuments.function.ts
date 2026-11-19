@@ -24,7 +24,7 @@ import { draftStatusFor } from '../modules/deals/dealStatus';
  * El Word y sus datos (JSON) quedan en Storage; la descarga va por callable.
  */
 
-const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 const GenerateSchema = z.object({
   companyId: z.string().min(1),
@@ -218,7 +218,7 @@ const DownloadSchema = z.object({
  */
 const PDF_CONVERTER_URL = process.env.DOCX_PDF_URL || 'https://app.grupoconstructormeraki.com.co/docx-pdf/';
 
-async function convertToPdf(docx: Buffer, name: string): Promise<Buffer> {
+export async function convertToPdf(docx: Buffer, name: string): Promise<Buffer> {
   const key = process.env.DOCX_PDF_KEY;
   if (!key) throw new HttpsError('failed-precondition', 'La conversión a PDF no está configurada.');
   const form = new FormData();
