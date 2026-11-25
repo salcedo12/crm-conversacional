@@ -334,12 +334,16 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
         : [`${formatPesos(summary.separationTotal)}`];
 
       const ordGroups = groupInstallments(summary.installments.filter((i) => i.kind === 'ordinaria'));
+      const ordDateRange = ordGroups.length > 0
+        ? ` · ${formatDMY(ordGroups[0].from)} a ${formatDMY(ordGroups[ordGroups.length - 1].to)}`
+        : '';
       const ordSummary = ordGroups.length > 0
-        ? `${ordGroups.map((g) => `${g.count} de ${formatPesos(g.amount)}`).join(' + ')} (total: ${formatPesos(summary.ordinaryTotal)})`
+        ? `${ordGroups.map((g) => `${g.count} de ${formatPesos(g.amount)}`).join(' + ')} (total: ${formatPesos(summary.ordinaryTotal)}${ordDateRange})`
         : 'Sin cuotas ordinarias';
 
       const extraInsts = summary.installments.filter((i) => i.kind === 'extraordinaria');
-      const extraParts = extraInsts.map((e) => `• ${formatPesos(e.amount)} (${e.date})`);
+      const extraParts = extraInsts.map((e) => `• ${formatPesos(e.amount)} (${formatDMY(e.date)})`);
+      const referenceListPrice = listPrice ?? options.find((o) => o.termMonths === (termMonths ?? 0))?.price ?? null;
 
       const planDraft = {
         lotId: deal.lot?.inventoryLotId || '',
@@ -362,14 +366,14 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
         {
           termMonths: termMonths ?? 0,
           landValue,
-          listPrice,
+          listPrice: referenceListPrice,
           benefit,
           totalLand: summary.totalLand,
           separationSummary: sepParts.join(' + '),
           ordinarySummary: ordSummary,
           extraordinarySummary: extraParts.join('\n'),
           severanceSummary: severanceAmount > 0 ? `${formatPesos(severanceAmount)}${severanceFund ? ` (${severanceFund})` : ''}` : '',
-          referredBy,
+          referredBy: referralName(referredBy),
           notes,
         },
         approverName,

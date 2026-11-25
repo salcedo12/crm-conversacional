@@ -12,6 +12,13 @@ import { computeEarnestMoney, summarizePlan, termIssue } from '../modules/deals/
 import { phoneTail } from '../utils/phone';
 import { getYcloudClientForCompany } from '../integrations/ycloud/ycloud.client';
 import { getProjectLegalProfile } from '../modules/deals/legalProfiles';
+import {
+  buildApprovalFallbackText,
+  buildApprovalTemplateV1Params,
+  buildApprovalTemplateV2Params,
+  buildDealApprovalDetails,
+  formatPesosCol,
+} from '../modules/deals/dealApprovalMessage';
 import { oneLine } from '../modules/ai/aiFailureAlert';
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
 import type { Deal, PaymentPlan } from '../modules/deals/deals.types';
@@ -35,19 +42,31 @@ import type { Deal, PaymentPlan } from '../modules/deals/deals.types';
 // configurados en companies/{companyId}/configs/dealApprovals { approverPhones: [] }.
 // Si no hay configuración se usa el número de gerencia histórico.
 const DEFAULT_APPROVER_PHONES = ['+573148209662'];
+const DEFAULT_APPROVAL_TEMPLATE = 'autorizacion_plan_especial';
 
-async function getAllowedApproverTails(companyId: string): Promise<Set<string>> {
+async function getDealApprovalConfig(companyId: string): Promise<{
+  allowedTails: Set<string>;
+  templateName: string;
+}> {
   let phones: string[] = DEFAULT_APPROVER_PHONES;
+  let templateName = DEFAULT_APPROVAL_TEMPLATE;
   try {
     const cfg = await db.collection('companies').doc(companyId).collection('configs').doc('dealApprovals').get();
-    const list = cfg.exists ? cfg.data()?.approverPhones : null;
-    if (Array.isArray(list) && list.length) phones = list.map(String);
+    if (cfg.exists) {
+      const list = cfg.data()?.approverPhones;
+      if (Array.isArray(list) && list.length) phones = list.map(String);
+      const customTpl = cfg.data()?.templateName;
+      if (typeof customTpl === 'string' && customTpl.trim()) templateName = customTpl.trim();
+    }
   } catch (err) {
     logger.warn('[dealApproval] No se pudo leer configs/dealApprovals; se usa gerencia por defecto', {
       err: err instanceof Error ? err.message : String(err),
     });
   }
-  return new Set(phones.map((p) => phoneTail(normalizeColPhone(p))).filter(Boolean) as string[]);
+  return {
+    allowedTails: new Set(phones.map((p) => phoneTail(normalizeColPhone(p))).filter(Boolean) as string[]),
+    templateName,
+  };
 }
 
 /** Solo admin/manager ven el enlace de 1 toque; el asesor nunca debe poder aprobarse. */
@@ -66,10 +85,6 @@ function tokensMatch(expected: unknown, given: string): boolean {
   const a = Buffer.from(expected);
   const b = Buffer.from(given);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function formatPesosCol(val: number): string {
-  return `$${Math.round(val || 0).toLocaleString('es-CO')}`;
 }
 
 function normalizeColPhone(raw: string): string {
@@ -128,8 +143,8 @@ export const requestPlanApproval = onCall({ region: 'us-central1', timeoutSecond
   if (!normalizedApproverPhone || normalizedApproverPhone.length < 10) {
     throw new HttpsError('invalid-argument', 'El número de teléfono del autorizador no es válido.');
   }
-  const allowedApprovers = await getAllowedApproverTails(data.companyId);
-  if (!allowedApprovers.has(phoneTail(normalizedApproverPhone) || '')) {
+  const approvalConfig = await getDealApprovalConfig(data.companyId);
+  if (!approvalConfig.allowedTails.has(phoneTail(normalizedApproverPhone) || '')) {
     logger.warn('[dealApproval][SECURITY] Aprobador no autorizado solicitado', {
       uid: ctx.uid, companyId: data.companyId, dealId: data.dealId, approverPhone: normalizedApproverPhone,
     });
@@ -148,46 +163,23 @@ export const requestPlanApproval = onCall({ region: 'us-central1', timeoutSecond
   const advisor = await userDisplayName(data.companyId, deal.advisorId || ctx.uid);
   const requester = await userDisplayName(data.companyId, ctx.uid);
   const buyerNames = (deal.buyerNames && deal.buyerNames.length) ? deal.buyerNames.join(', ') : 'Cliente';
-  const projectName = getProjectLegalProfile(deal.lot.projectId)?.contractName || deal.lot.projectId;
   const lotInfo = `${deal.lot.sector} · Lote ${deal.lot.lotNumber}`;
-  const areaStr = deal.lot.areaM2 ? `${deal.lot.areaM2.toLocaleString('es-CO')} m²` : '';
-
   const quickActionUrl = buildQuickActionUrl(data.companyId, approvalId, token);
 
   const { proposal } = data;
-  const listPriceFormatted = proposal.listPrice ? formatPesosCol(proposal.listPrice) : null;
-  const benefitFormatted = proposal.benefit > 0 ? formatPesosCol(proposal.benefit) : null;
-  const totalLandFormatted = formatPesosCol(proposal.totalLand);
-  const termStr = proposal.termMonths === 0 ? 'De contado' : `${proposal.termMonths} meses`;
-
-  // Construir mensaje estructurado tipo propuesta de feria / dirección general
-  const messageText =
-    `📋 *SOLICITUD DE AUTORIZACIÓN ESPECIAL*\n\n` +
-    `👤 *Asesor:* ${requester.name || advisor.name}\n` +
-    `🤝 *Cliente(s):* ${buyerNames}\n` +
-    `🏡 *Lote:* ${lotInfo}${areaStr ? ` (${areaStr})` : ''}\n` +
-    (projectName ? `📍 *Proyecto:* ${projectName}\n` : '') +
-    `\n` +
-    (listPriceFormatted ? `• *Valor lista:* ${listPriceFormatted}\n` : '') +
-    (benefitFormatted ? `• *Bono / Descuento:* ${benefitFormatted}\n` : '') +
-    `• *Valor negociado:* ${totalLandFormatted}\n` +
-    `• *Plazo propuesto:* ${termStr} (Especial)\n` +
-    `\n` +
-    `📌 *Forma de pago propuesta:*\n` +
-    `• *Separación:* ${proposal.separationSummary}\n` +
-    `• *Saldo en cuotas:* ${proposal.ordinarySummary}\n` +
-    (proposal.extraordinarySummary ? `• *Cuotas extraordinarias:*\n${proposal.extraordinarySummary}\n` : '') +
-    (proposal.severanceSummary ? `• *Cesantías:* ${proposal.severanceSummary}\n` : '') +
-    (proposal.referredBy ? `• *Referido por:* ${proposal.referredBy}\n` : '') +
-    (proposal.notes ? `• *Observaciones:* ${proposal.notes}\n` : '') +
-    `\n` +
-    `───────────────────\n` +
-    `👉 *Para autorizar desde este chat, responde:*\n` +
-    `*AUTORIZADO* o *APROBAR*\n` +
-    `_(puedes agregar condiciones, ej: "Autorizado sin referido")_\n\n` +
-    `O para rechazar, responde: *RECHAZAR*\n\n` +
-    `⚡ *O autoriza con 1 toque desde tu celular:*\n` +
-    `${quickActionUrl}`;
+  const severanceAmount = Number(data.planDraft?.severance?.amount ?? 0) || 0;
+  const msgContext = {
+    requesterName: requester.name || advisor.name || 'Asesor',
+    advisorName: advisor.name || requester.name || 'Asesor',
+    buyerNames,
+    lot: deal.lot,
+    proposal,
+    severanceAmount,
+    quickActionUrl,
+  };
+  const details = buildDealApprovalDetails(msgContext);
+  const projectName = details.legalProjectName;
+  const messageText = buildApprovalFallbackText(msgContext);
 
   // Guardar registro de aprobación
   const approvalRecord = {
@@ -204,7 +196,11 @@ export const requestPlanApproval = onCall({ region: 'us-central1', timeoutSecond
     advisorName: advisor.name,
     buyerNames,
     lotInfo,
+    lotSummary: details.lotSummary,
     projectName,
+    earnestPercent: details.earnestPercent,
+    earnestMoney: details.earnestMoney,
+    netAfterSeverance: details.netAfterSeverance,
     quickActionUrl,
     proposal,
     // Copia exacta del borrador que vio gerencia: es lo único que se promueve al aprobar.
@@ -266,42 +262,50 @@ export const requestPlanApproval = onCall({ region: 'us-central1', timeoutSecond
     title: '📲 Solicitud de autorización de plan enviada por WhatsApp',
     lines: [
       `Destinatario: ${data.approverName || 'Gerencia'} (${normalizedApproverPhone})`,
-      `Lote: ${lotInfo} · Plazo: ${termStr}`,
-      `Valor negociado: ${totalLandFormatted}${benefitFormatted ? ` (Bono: ${benefitFormatted})` : ''}`,
+      `Lote: ${details.lotSummary} · Plazo: ${details.termLabel}`,
+      `Valor terreno: ${formatPesosCol(details.landValue)}${details.benefit > 0 ? ` · Bono: -${formatPesosCol(details.benefit)}` : ' · Sin bono'} · Neto: ${formatPesosCol(details.totalLand)}`,
+      ...(proposal.severanceSummary?.trim()
+        ? [`Cesantías: ${proposal.severanceSummary.trim()}${details.netAfterSeverance !== null ? ` · Saldo cuotas: ${formatPesosCol(details.netAfterSeverance)}` : ''}`]
+        : []),
     ],
     createdAt: now,
   });
 
   // Envío a WhatsApp por Línea 317 vía YCloud
-  let sentVia = 'template_autorizacion_plan_especial';
+  const preferredTpl = approvalConfig.templateName;
+  let sentVia = `template_${preferredTpl}`;
   try {
     const client = await getYcloudClientForCompany(data.companyId);
 
-    const detailSummary = oneLine(
-      `Separación: ${proposal.separationSummary}. Ordinarias: ${proposal.ordinarySummary}${
-        proposal.referredBy ? ` · Ref: ${proposal.referredBy}` : ''
-      }`,
-      200
-    );
+    const sendWithTemplate = async (tplName: string) => {
+      const paramValues =
+        tplName === 'autorizacion_plan_especial_v2'
+          ? buildApprovalTemplateV2Params(msgContext)
+          : buildApprovalTemplateV1Params(msgContext);
+      await client.sendTemplate(normalizedApproverPhone, tplName, 'es', [
+        {
+          type: 'body',
+          parameters: paramValues.map((text) => ({ type: 'text', text })),
+        },
+      ]);
+    };
 
     try {
       // 1. Prioridad: Plantilla oficial aprobada por Meta (entrega 24/7 sin restricción de ventana)
-      await client.sendTemplate(normalizedApproverPhone, 'autorizacion_plan_especial', 'es', [
-        {
-          type: 'body',
-          parameters: [
-            { type: 'text', text: oneLine(requester.name || advisor.name || 'Asesor', 60) },
-            { type: 'text', text: oneLine(buyerNames || 'Cliente', 60) },
-            { type: 'text', text: oneLine(`${lotInfo}${areaStr ? ` (${areaStr})` : ''}`, 60) },
-            { type: 'text', text: oneLine(totalLandFormatted, 40) },
-            { type: 'text', text: oneLine(termStr, 30) },
-            { type: 'text', text: detailSummary },
-          ],
-        },
-      ]);
-      logger.info('[dealApproval] Solicitud enviada exitosamente por plantilla autorizacion_plan_especial a WhatsApp', {
+      try {
+        await sendWithTemplate(preferredTpl);
+      } catch (preferredErr) {
+        if (preferredTpl === DEFAULT_APPROVAL_TEMPLATE) throw preferredErr;
+        logger.warn(`[dealApproval] Plantilla ${preferredTpl} falló, usando ${DEFAULT_APPROVAL_TEMPLATE}`, {
+          error: preferredErr instanceof Error ? preferredErr.message : String(preferredErr),
+        });
+        sentVia = `template_${DEFAULT_APPROVAL_TEMPLATE}`;
+        await sendWithTemplate(DEFAULT_APPROVAL_TEMPLATE);
+      }
+      logger.info('[dealApproval] Solicitud enviada exitosamente por plantilla a WhatsApp', {
         companyId: data.companyId,
         dealId: deal.id,
+        template: sentVia,
         to: normalizedApproverPhone,
       });
     } catch (templateErr) {
@@ -949,6 +953,20 @@ export const quickDealPlanApprovalAction = onRequest(
 
       // Renderizar formulario GET
       const prop = data.proposal || {};
+      const htmlBenefit = Math.max(0, Number(prop.benefit || 0));
+      const htmlTotalLand = Math.max(0, Number(prop.totalLand || 0));
+      const htmlLandValue = Number(prop.landValue || 0) > 0 ? Number(prop.landValue) : htmlTotalLand + htmlBenefit;
+      const htmlSeveranceAmt = Number(data.planDraftSnapshot?.severance?.amount ?? 0) || 0;
+      const htmlNetAfterSev =
+        typeof data.netAfterSeverance === 'number'
+          ? data.netAfterSeverance
+          : htmlSeveranceAmt > 0
+            ? Math.max(0, htmlTotalLand - htmlSeveranceAmt)
+            : null;
+      const htmlEarnestPercent = typeof data.earnestPercent === 'number' ? data.earnestPercent : 30;
+      const htmlEarnestMoney =
+        typeof data.earnestMoney === 'number' ? data.earnestMoney : computeEarnestMoney(htmlLandValue, htmlEarnestPercent);
+
       res.status(200).send(
         baseApprovalHtml(
           'Autorizar Plan Especial',
@@ -961,31 +979,52 @@ export const quickDealPlanApprovalAction = onRequest(
            </div>
 
            <div class="card">
-             <div class="card-title">Detalles del Negocio</div>
-             <div style="font-size:16px;font-weight:700;color:#ffffff;margin-bottom:4px;">${escapeHtml(data.lotInfo)}</div>
-             <div style="font-size:13px;color:#9ca3af;">Cliente: <b style="color:#ffffff;">${escapeHtml(data.buyerNames)}</b></div>
-             <div style="font-size:12px;color:#9ca3af;margin-top:2px;">Asesor solicitante: <b>${escapeHtml(data.advisorName)}</b></div>
+             <div class="card-title">Detalles del Lote y Negocio</div>
+             <div style="font-size:15px;font-weight:700;color:#ffffff;margin-bottom:4px;">${escapeHtml(data.lotSummary || data.lotInfo)}</div>
+             <div style="font-size:13px;color:#9ca3af;">Cliente(s): <b style="color:#ffffff;">${escapeHtml(data.buyerNames)}</b></div>
+             <div style="font-size:12px;color:#9ca3af;margin-top:2px;">Asesor solicitante: <b>${escapeHtml(data.requestedByName || data.advisorName)}</b></div>
 
              <div class="grid-props">
                <div class="prop-item">
-                 <div class="prop-label">Valor Negociado</div>
-                 <div class="prop-val val-highlight">${formatPesosCol(prop.totalLand)}</div>
+                 <div class="prop-label">Valor Total Terreno</div>
+                 <div class="prop-val">${formatPesosCol(htmlLandValue)}</div>
+               </div>
+               <div class="prop-item">
+                 <div class="prop-label">Bono / Descuento</div>
+                 <div class="prop-val" style="color:${htmlBenefit > 0 ? '#fbbf24' : '#94a3b8'};">${
+                   htmlBenefit > 0 ? `-${formatPesosCol(htmlBenefit)}` : 'Sin bono ($0)'
+                 }</div>
+               </div>
+               <div class="prop-item">
+                 <div class="prop-label">Valor Neto Cliente</div>
+                 <div class="prop-val val-highlight">${formatPesosCol(htmlTotalLand)}</div>
                </div>
                <div class="prop-item">
                  <div class="prop-label">Plazo Propuesto</div>
-                 <div class="prop-val">${prop.termMonths === 0 ? 'Contado' : `${prop.termMonths} meses`}</div>
+                 <div class="prop-val">${prop.termMonths === 0 ? 'De contado' : `${prop.termMonths} meses`}</div>
                </div>
                ${
-                 prop.listPrice
-                   ? `<div class="prop-item"><div class="prop-label">Precio Lista</div><div class="prop-val">${formatPesosCol(
+                 prop.listPrice && prop.listPrice !== htmlLandValue
+                   ? `<div class="prop-item"><div class="prop-label">Precio de Lista</div><div class="prop-val">${formatPesosCol(
                        prop.listPrice
                      )}</div></div>`
                    : ''
                }
+               <div class="prop-item">
+                 <div class="prop-label">Arras (${htmlEarnestPercent}%)</div>
+                 <div class="prop-val">${formatPesosCol(htmlEarnestMoney)}</div>
+               </div>
                ${
-                 prop.benefit > 0
-                   ? `<div class="prop-item"><div class="prop-label">Bono / Descuento</div><div class="prop-val" style="color:#fbbf24;">${formatPesosCol(
-                       prop.benefit
+                 prop.severanceSummary
+                   ? `<div class="prop-item"><div class="prop-label">Cesantías</div><div class="prop-val" style="color:#38bdf8;">${escapeHtml(
+                       prop.severanceSummary
+                     )}</div></div>`
+                   : ''
+               }
+               ${
+                 htmlNetAfterSev !== null
+                   ? `<div class="prop-item"><div class="prop-label">Saldo en Cuotas</div><div class="prop-val">${formatPesosCol(
+                       htmlNetAfterSev
                      )}</div></div>`
                    : ''
                }
@@ -995,10 +1034,11 @@ export const quickDealPlanApprovalAction = onRequest(
            <div class="card">
              <div class="card-title">Forma de Pago Propuesta</div>
              <div style="font-size:13px;margin-bottom:6px;"><b>Separación:</b> ${escapeHtml(prop.separationSummary)}</div>
-             <div style="font-size:13px;margin-bottom:6px;"><b>Saldo cuotas:</b> ${escapeHtml(prop.ordinarySummary)}</div>
-             ${prop.extraordinarySummary ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;"><b>Extraordinarias:</b><br>${escapeHtml(prop.extraordinarySummary)}</div>` : ''}
-             ${prop.notes ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:4px;"><b>Observaciones:</b> ${escapeHtml(prop.notes)}</div>` : ''}
-             ${prop.referredBy ? `<div style="font-size:12px;color:#cbd5e1;"><b>Referido por:</b> ${escapeHtml(prop.referredBy)}</div>` : ''}
+             <div style="font-size:13px;margin-bottom:6px;"><b>Cuotas ordinarias:</b> ${escapeHtml(prop.ordinarySummary)}</div>
+             ${prop.extraordinarySummary ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;"><b>Cuotas extraordinarias:</b><br>${escapeHtml(prop.extraordinarySummary).replace(/\r?\n/g, '<br>')}</div>` : ''}
+             ${prop.severanceSummary ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;"><b>Cesantías:</b> ${escapeHtml(prop.severanceSummary)}${htmlNetAfterSev !== null ? ` (Saldo en cuotas: ${formatPesosCol(htmlNetAfterSev)})` : ''}</div>` : ''}
+             ${prop.referredBy ? `<div style="font-size:12px;color:#cbd5e1;margin-bottom:4px;"><b>Referido por:</b> ${escapeHtml(prop.referredBy)}</div>` : ''}
+             ${prop.notes ? `<div style="font-size:12px;color:#cbd5e1;"><b>Observaciones:</b> ${escapeHtml(prop.notes)}</div>` : ''}
            </div>
 
            <form method="POST">
