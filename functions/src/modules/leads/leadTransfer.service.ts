@@ -2,7 +2,6 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { db } from '../../lib/admin';
 import { logger } from '../../utils/logger';
 import { sendAdvisorPush } from '../messages/pushNotifications.service';
-import { syncOpenDealsAdvisor } from '../deals/dealAccess';
 
 export const leadCollection = (companyId: string) =>
   db.collection('companies').doc(companyId).collection('leads');
@@ -158,7 +157,7 @@ export async function executeResolveLeadTransferRequest(
       createdAt: now,
     });
 
-    await syncOpenDealsAdvisor(companyId, reqData.leadId, finalTargetId, now);
+    // Los negocios previos conservan su asesor original (solo los nuevos heredan al nuevo asesor del lead).
 
     await reqRef.update({
       status: 'approved',

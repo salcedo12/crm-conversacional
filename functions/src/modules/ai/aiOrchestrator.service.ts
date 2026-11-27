@@ -12,7 +12,7 @@ import { fetchPlanosIndex, matchPlano, planoFileName, planoLabel } from '../plan
 import type { SendTextResult } from '../messages/outboundText.service';
 import { followUpsRepository } from '../followups/followups.repository';
 import { getAiConfig } from './aiConfig.repository';
-import { detectsBudgetObjection, nextAppointmentLabel, recordAiFicha, refreshLeadAnalysis } from './aiFicha.service';
+import { budgetBelowFloor, detectsBudgetObjection, nextAppointmentLabel, recordAiFicha, refreshLeadAnalysis } from './aiFicha.service';
 import { asksAboutConstruction, CLUB_PAGE_URLS, CLUBS_WITH_UPDATES, loadRecentConstructionUpdates, resolveConstructionClub, summarizeUpdate } from './constructionUpdates';
 import { inventoryDb } from '../inventory/inventory.client';
 import { bumpAiDaily, recordAiUsage, type ModelUsage } from './aiUsage.service';
@@ -21,6 +21,7 @@ import { personFirstName } from './personName';
 import { checkLotInInventory, deriveQuoteState, isShortFollowUp, lotCheckNote, type ChatTurn } from './quoteState';
 import {
   inventoryAreasText, inventorySectorFor, isLlanoGrandeSector, loadProjectLots, lotStatus, namedLlanoGrandeSector, pickLlanoGrandeSector,
+  namedProjectSectors, pickSectorByNumber,
 } from './quoteInventory';
 import { humanHandoffPatch, isExistingBuyer, isLeadInAiRollout, isTestLead, isVoiceEnabled, usesConsultiveAgent } from './aiRollout';
 import { buildOpenAiMessages, detectsTransferKeyword } from './aiContext.service';
@@ -226,8 +227,11 @@ export function buildPriceHoldReply(name: string, abroad: string | null): string
 /** Señales de que el lead no quiere avanzar ("no gracias", "no quiero para este lado", "muy caro", "ya compré"). */
 export function detectsDeclineCue(text: string): boolean {
   const t = normKey(text);
-  return /\b(NO GRACIAS|NO QUIERO|NO ME INTERESA|NO ESTOY INTERESAD[OA]|NO ME QUEDA|NO ME SIRVE|NO ME CONVIENE|YA COMPRE|NO TENGO (DINERO|PLATA|PRESUPUESTO|COMO)|(MUY|DEMASIADO|SUPER) CAR[OA]|NO ME ALCANZA|POR AHORA NO|AHORA NO|NO POR AHORA|NO POR EL MOMENTO|LO VOY A PENSAR|LO PENSARE|NO ESTOY BUSCANDO)\b/.test(t) ||
-    /^NO( SENOR| SENORA| GRACIAS)?$/.test(t);
+  return /\b(NO GRACIAS|NO QUIERO|NO ME INTERESA|NO ESTOY INTERESAD[OA]|NO ME QUEDA|NO ME SIRVE|NO ME CONVIENE|YA COMPRE|NO TENGO (DINERO|PLATA|PRESUPUESTO|COMO)|(MUY|DEMASIADO|DEMASIADOS|SUPER|BASTANTE) (CAR[OA]S?|COSTOS[OA]S?|ELEVAD[OA]S?)|NO ME ALCANZA|POR AHORA NO|AHORA NO|NO POR AHORA|NO POR EL MOMENTO|LO VOY A PENSAR|LO PENSARE|NO ESTOY BUSCANDO)\b/.test(t) ||
+    /\bNO (TIENE|TENGO|ALCANZA|ME ALCANZA|ME DA|DA)( [A-Z]+){0,3} PRESUPUESTO\b/.test(t) ||
+    /\b(CARISIM|COSTOSISIM|ELEVADISIM)[A-Z]*\b/.test(t) ||
+    /^NO( SENOR| SENORA| GRACIAS)?$/.test(t) ||
+    budgetBelowFloor(text);
 }
 
 /** ¿Tu último mensaje ofrecía agendar una cita o llamada con el asesor? */
@@ -239,13 +243,13 @@ export function lastAiOfferedCita(text: string): boolean {
 /** La respuesta de la IA es una despedida (deja la puerta abierta y no pregunta nada). */
 export function isFarewellReply(text: string): boolean {
   const t = normKey(text);
-  return !/\?/.test(text) && /\b(SI MAS ADELANTE|CUANDO (QUIERA|DESEE|GUSTE) RETOMAR|GRACIAS POR SU TIEMPO|AQUI ESTAREMOS|CON GUSTO LE ATENDERE|QUEDO ATENTA|DEJO LA PUERTA ABIERTA)\b/.test(t);
+  return !/\?/.test(text) && /\b(SI MAS ADELANTE|CUANDO (QUIERA|DESEE|GUSTE) RETOMAR|GRACIAS POR SU TIEMPO|AQUI ESTAREMOS|CON GUSTO LE ATENDERE|CON GUSTO LE ORIENTARE|QUEDO ATENTA|ESTARE ATENTA|DEJO LA PUERTA ABIERTA)\b/.test(t);
 }
 
 /** Categoría probable del motivo, para cuando el modelo no la registró. */
 export function inferNoInterestCategory(texts: string[]): string {
   const t = normKey(texts.join(' '));
-  if (/\b(CAR[OA]|PLATA|DINERO|PRESUPUESTO|ALCANZA|COSTOS?O?)\b/.test(t)) return 'precio';
+  if (/\b(CAR[OA]S?|PLATA|DINERO|PRESUPUESTO|ALCANZA|COSTOS?|COSTOS[OA]S?|MILLONES|INFERIOR|ECONOMIC\w*)\b/.test(t)) return 'precio';
   if (/\b(LEJOS|LADO|ZONA|UBICACION|TOLIMA|CLIMA|DISTANCIA|OTRA PARTE|OTRO SITIO)\b/.test(t)) return 'ubicacion';
   if (/\b(YA COMPRE|OTRO PROYECTO|OTRA CONSTRUCTORA|COMPRE)\b/.test(t)) return 'competencia';
   if (/\b(AHORA NO|POR AHORA|MAS ADELANTE|DESPUES|PENSAR|PENSARE|MOMENTO|TIEMPO)\b/.test(t)) return 'tiempo';
@@ -294,6 +298,19 @@ export function mentionsAreaNotLot(text: string): boolean {
 /** Cualquier enlace a un dominio de Meraki que no sea el oficial se corrige (pasó con ".co.uk"). */
 export function fixMerakiLinks(text: string): string {
   return text.replace(/(grupoconstructormeraki)\.(?!com\.co\b)[a-z]{2,3}(\.[a-z]{2})?/gi, '$1.com.co');
+}
+
+/**
+ * Mensaje de un contestador automático de otra empresa ("Soy LuzI.A. asistente virtual de Celsia,
+ * gracias por contactarnos", "Thank you for contacting…", "Gracias por comunicarte… ¿Cómo podemos
+ * ayudarte?"). Un cliente no escribe así.
+ */
+export function isAutoResponder(text: string): boolean {
+  const t = normKey(text);
+  if (!t) return false;
+  return /\bSOY\b.{0,40}\bASISTENTE VIRTUAL\b/.test(t) ||
+    /\bGRACIAS POR (CONTACTARNOS|COMUNICARTE|COMUNICARSE|ESCRIBIRNOS)\b/.test(t) ||
+    /\b(THANK YOU FOR (CONTACTING|YOUR MESSAGE)|ESTE CANAL ESTA DISENADO|MENSAJE AUTOMATICO|RESPUESTA AUTOMATICA|EN BREVE (TE|LE) (ATENDEREMOS|RESPONDEREMOS|CONTESTAREMOS)|NUESTRO HORARIO DE ATENCION|FUERA DE (NUESTRO )?HORARIO DE ATENCION|EN (QUE|COMO) PODEMOS AYUDARTE)\b/.test(t);
 }
 
 /** Pide que no lo contacten más o que borren sus datos: se respeta de inmediato. */
@@ -407,6 +424,27 @@ export function pricePitchText(config: Pick<AiConfig,
   return parts.join(' ');
 }
 
+
+/**
+ * El lead pidió precio y la respuesta no trae ninguna cifra en pesos (ni se la dimos en los
+ * últimos mensajes). No aplica al texto automático del anuncio (ahí primero se saluda) ni a
+ * Sobre Montañas, que se cotiza por aldea.
+ */
+export function needsPriceReference(leadText: string, aiReply: string, recentAiTexts: string[]): boolean {
+  const t = normKey(leadText);
+  if (!t || isAdPrefilledPriceRequest(leadText)) return false;
+  const asksPrice = /\b(PRECIO|PRECIOS|VALOR|VALORES|CUESTA|CUESTAN|COSTO|COSTOS|PRESIOS|ORECIO|CUANTO(?! (TIEMPO|DEMORA|QUEDA|HORAS?|MINUTOS|KM|KILOMETROS)))\b/.test(t);
+  if (!asksPrice) return false;
+  if (/\$\s?\d/.test(aiReply)) return false;
+  if (/\b(SOBRE MONTANAS|ALDEA|ALDEAS)\b/.test(normKey(`${leadText} ${aiReply}`))) return false;
+  return !recentAiTexts.some((x) => /\$\s?\d/.test(x));
+}
+
+/** "Como referencia, hay terrenos desde $129.990.000, con bonos vigentes de 20 a 50 millones." */
+export function priceReferenceLine(config: Pick<AiConfig, 'advertisedPrice' | 'bonusRangeMin' | 'quoteBonusBase' | 'quoteBonusMax'>): string {
+  const bonusMin = config.bonusRangeMin ?? quoteBonusBase(config);
+  return `Como referencia, hay terrenos desde *${advertisedPriceText(config)}*, con bonos vigentes de ${millones(bonusMin)} a ${millones(quoteBonusMax(config))}. El valor exacto depende del terreno que elija.`;
+}
 
 /**
  * Si tu último mensaje preguntó la forma de pago, interpreta respuestas cortas como "30",
@@ -892,6 +930,7 @@ interface AvailabilitySlotMetadata {
 
 interface AiResponseMetadata {
   availabilitySlots?: AvailabilitySlotMetadata[];
+  origin?: string;
 }
 
 /**
@@ -1045,6 +1084,36 @@ export async function orchestrateAiResponse(
 
   const customerServiceIntent = shouldRedirectToCustomerService(userMessage);
   const sensitiveInquiry      = detectsSensitiveInquiry(userMessage);
+
+  // 2b-bis1. Contestador automático de otra empresa (bot) o el mismo mensaje repetido: no se le
+  //          responde. El 19-nov el bot de Celsia y Victoria se respondieron 19 veces en 6 minutos.
+  //          Si insiste, se pausa la IA y el asesor revisa.
+  if (usesConsultiveAgent(config)) {
+    const recentIn = (await messagesRepository.getRecent(companyId, leadId, 20))
+      .filter((m) => m.direction === 'inbound' && m.senderType === 'lead' &&
+        Date.now() - (m.createdAt?.toMillis?.() ?? 0) < 30 * 60_000);
+    const key = normKey(userMessage);
+    const repeats = key.length >= 15 ? recentIn.filter((m) => normKey(m.content) === key).length : 0;
+    if (isAutoResponder(userMessage) || repeats >= 3) {
+      const botCount = recentIn.filter((m) => isAutoResponder(m.content ?? '')).length;
+      logger.info('[AI] Contestador automático o mensaje repetido — no se responde', { leadId, botCount, repeats });
+      if (botCount >= 3 || repeats >= 3) {
+        await leadsRepository.update(companyId, leadId, {
+          aiEnabled: false,
+          aiDisabledAt: Timestamp.now(),
+          ...humanHandoffPatch(freshLead),
+        });
+        await followUpsRepository.cancelPendingForLead(companyId, leadId);
+        await messagesRepository.create({
+          companyId, leadId, direction: 'outbound', senderType: 'system', channel: 'whatsapp', status: 'sent',
+          content: 'IA pausada: este número responde con un contestador automático (bot). Revisa si es un cliente real.',
+          createdAt: Timestamp.now(),
+        });
+      }
+      await messagesRepository.markAiProcessed(companyId, leadId, messageId);
+      return;
+    }
+  }
 
   // 2b-bis2. Proveedor ofreciendo servicios: no es un comprador. Se responde una vez, se califica
   //          como "no es cliente" y se pausa la IA (antes recibía bienvenida y seguimientos).
@@ -2145,6 +2214,17 @@ export async function orchestrateAiResponse(
     }
   }
 
+  // 6a-bis. Pidió precio y la respuesta no trae cifra (pasaba al enviar el plano o con "¿a qué precio
+  //         los de 300 metros?"): se antepone la referencia de precio.
+  if (!aiFailed && !leadDeclined) {
+    const recentAiTexts = [...longHistory].reverse()
+      .filter((m) => m.direction === 'outbound' && m.senderType === 'ai').slice(0, 6).map((m) => m.content ?? '');
+    if (needsPriceReference(userMessage, aiReply, recentAiTexts)) {
+      aiReply = `${priceReferenceLine(config)}\n\n${aiReply}`;
+      logger.info('[AI] Se agregó la referencia de precio a la respuesta', { leadId });
+    }
+  }
+
   // 6b. Pausa natural: que la respuesta no llegue pegada a la bienvenida.
   if (welcomeDoneAtMs) await sleep(Math.max(0, 4000 - (Date.now() - welcomeDoneAtMs)));
 
@@ -2840,6 +2920,41 @@ async function runCotizacionTool(
           };
         }
         sector = pick.sector === 'SAN ANTONIO' ? 'San Antonio' : 'Valle de Aburrá';
+      }
+    } else {
+      // Cañón de Arizona, Río Claro, Laguna Mar: el número se repite entre sectores, así que el
+      // sector se deduce del inventario en vez de confiar en el que adivinó el modelo.
+      const guess = inventorySectorFor(sector);
+      const projectLots = guess ? await loadProjectLots(guess.projectId) : null;
+      // Las cotizaciones deterministas (plano marcado por el lead) ya traen el sector correcto.
+      const trusted = call.id.startsWith('forced_quote_') && !!guess && !!projectLots &&
+        lotStatus(projectLots, guess.sector, terreno) !== null;
+      if (guess && projectLots && !trusted) {
+        const recent = await messagesRepository.getRecent(companyId, leadId, 20);
+        const leadTexts = recent
+          .filter((message) => message.direction === 'inbound' && message.senderType === 'lead')
+          .slice(-8)
+          .map((message) => `${message.content ?? ''} ${String(message.metadata?.transcription ?? '')}`);
+        const pick = pickSectorByNumber(projectLots, guess.projectId, terreno, namedProjectSectors(guess.projectId, [userMessage, ...leadTexts]));
+        if (pick.kind === 'ask') {
+          return {
+            ok: false,
+            reason: 'sector_ambiguo',
+            mensaje: `El terreno ${terreno} está disponible en varios sectores: ${pick.sectors.join(' y ')}. NO cotices aún y NO digas que no existe: ` +
+              `pregúntale al lead en cuál de esos sectores (color del plano) está el terreno que le interesa.`,
+          };
+        }
+        if (pick.kind === 'none') {
+          return {
+            ok: false,
+            reason: 'no_existe',
+            mensaje: `No encuentro el terreno ${terreno} en ese club. Pídele al lead que confirme el número y el sector que ve en el plano.`,
+          };
+        }
+        if (pick.sector !== guess.sector) {
+          logger.info('[AI] Sector corregido según el inventario', { leadId, terreno, from: guess.sector, to: pick.sector });
+          sector = quoteSectorArg(pick.sector);
+        }
       }
     }
     const target = inventorySectorFor(sector);
@@ -3775,7 +3890,7 @@ async function aiStillInControl(companyId: string, leadId: string): Promise<bool
 }
 
 /** Guarda y envía la respuesta IA. Retorna el Timestamp del mensaje guardado. */
-async function saveAndSendAiResponse(
+export async function saveAndSendAiResponse(
   companyId: string,
   leadId:    string,
   lead:      Pick<Lead, 'phone' | 'inboxProvider' | 'channel' | 'externalId' | 'name' | 'assignedTo'>,

@@ -77,6 +77,14 @@ function parseDateAny(val) {
 function isRealCommercialFollowUp(rawAction, rawText) {
   if (!rawAction && !rawText) return false;
 
+  // El traslado aprobado no cuenta como seguimiento del asesor que recibe el prospecto.
+  if (
+    /^traslado[\s_]+(aprobado|comercial)\b/.test(normalizeStr(rawAction)) ||
+    /^traslado[\s_]+comercial\b/.test(normalizeStr(rawText))
+  ) {
+    return false;
+  }
+
   const aNorm = normalizeStr(rawAction);
   const dNorm = normalizeStr(rawText);
 

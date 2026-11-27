@@ -5,6 +5,7 @@ import { EmptyState } from '@/shared/components/EmptyState';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { LeadListItem, parseFollowUpMillis } from './LeadListItem';
 import { getManualTakeoverSlaInfo } from '../utils/manualTakeoverSla';
+import { isHandoffPending } from '../utils/advisorHandoff';
 import { sourceLabel } from '../utils/inboxes';
 import { countUnreadLeads, isLeadUnreadForUser } from '../utils/readState';
 import type { Advisor } from '@/features/leads/services/advisors.service';
@@ -87,6 +88,7 @@ export function LeadList({
   const [noFirstContact, setNoFirstContact] = useState(false);
   const [dueFollowUpsOnly, setDueFollowUpsOnly] = useState(false);
   const [manualTakeoverOnly, setManualTakeoverOnly] = useState(false);
+  const [handoffOnly, setHandoffOnly] = useState(false);
   const [showDiscarded, setShowDiscarded] = useState(false);
   const { user } = useAuth();
 
@@ -130,6 +132,16 @@ export function LeadList({
     () => sectionConversations.filter(hasNoFirstContact).length,
     [sectionConversations]
   );
+  const handoffStats = useMemo(() => {
+    let total = 0;
+    let overdue = 0;
+    for (const lead of sectionConversations) {
+      if (!isHandoffPending(lead)) continue;
+      total++;
+      if (lead.advisorHandoff?.escalatedAt) overdue++;
+    }
+    return { total, overdue };
+  }, [sectionConversations]);
   const dueFollowUpsCount = useMemo(
     () => sectionLeads.filter(isFollowUpTodayOrOverdue).length,
     [sectionLeads]
@@ -215,6 +227,7 @@ export function LeadList({
       if (noFirstContact && !hasNoFirstContact(lead)) return false;
       if (dueFollowUpsOnly && !isFollowUpTodayOrOverdue(lead)) return false;
       if (manualTakeoverOnly && lead.aiEnabled) return false;
+      if (handoffOnly && !isHandoffPending(lead)) return false;
 
       if (search.trim()) {
         const q = search.toLowerCase();
@@ -233,6 +246,12 @@ export function LeadList({
         const mb = parseFollowUpMillis(b.nextFollowUpDate) ?? Number.MAX_SAFE_INTEGER;
         return ma - mb;
       });
+    }
+
+    if (handoffOnly) {
+      // El que lleva más tiempo esperando, primero.
+      return [...base].sort((a, b) =>
+        (a.advisorHandoff?.at?.toMillis?.() ?? 0) - (b.advisorHandoff?.at?.toMillis?.() ?? 0));
     }
 
     if (manualTakeoverOnly) {
@@ -254,7 +273,7 @@ export function LeadList({
     }
 
     return base;
-  }, [leads, inbox, selectedAdvisors, source, noFirstContact, dueFollowUpsOnly, manualTakeoverOnly, search, discardedIds, showDiscarded, selectedId]);
+  }, [leads, inbox, selectedAdvisors, source, noFirstContact, dueFollowUpsOnly, manualTakeoverOnly, handoffOnly, search, discardedIds, showDiscarded, selectedId]);
 
   const toggleAdvisor = (advisorId: string) => {
     setSelectedAdvisors((current) =>
@@ -286,8 +305,10 @@ export function LeadList({
     };
   }, [advisorFilterOpen, sourceFilterOpen]);
 
-  const anyFilterActive = !!search || selectedAdvisors.length > 0 || source !== 'all' || noFirstContact || dueFollowUpsOnly || manualTakeoverOnly;
-  const emptyTitle = dueFollowUpsOnly
+  const anyFilterActive = !!search || selectedAdvisors.length > 0 || source !== 'all' || noFirstContact || dueFollowUpsOnly || manualTakeoverOnly || handoffOnly;
+  const emptyTitle = handoffOnly
+    ? '¡Al día! Ningún cliente esperando al asesor'
+    : dueFollowUpsOnly
     ? '¡Al día! Cero seguimientos pendientes hoy'
     : manualTakeoverOnly
     ? '¡Excelente! Cero prospectos en toma manual'
@@ -510,12 +531,49 @@ export function LeadList({
           </div>
         )}
 
+        {/* Filtro rápido: Momento de entrar (la IA atiende y el cliente ya necesita al asesor) */}
+        {handoffStats.total > 0 && (
+          <button
+            onClick={() => {
+              setHandoffOnly((v) => {
+                const next = !v;
+                if (next) {
+                  setDueFollowUpsOnly(false);
+                  setManualTakeoverOnly(false);
+                  setNoFirstContact(false);
+                }
+                return next;
+              });
+            }}
+            title="Clientes que atiende Victoria y ya pidieron precio, cotización, llamada o cita: escríbeles ya"
+            className={`mb-2 flex h-8 w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              handoffOnly
+                ? 'border-orange-500/60 bg-orange-500/20 text-orange-800 dark:text-orange-100 shadow-sm'
+                : handoffStats.overdue > 0
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-500/15'
+                : 'border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-200 hover:bg-orange-500/15'
+            }`}
+          >
+            <span className="truncate">🔥 Momento de entrar</span>
+            <div className="flex items-center gap-1 shrink-0">
+              {handoffStats.overdue > 0 && (
+                <span className="rounded-full bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 dark:text-rose-200 animate-pulse">
+                  {handoffStats.overdue} sin asesor
+                </span>
+              )}
+              <span className="rounded-full bg-orange-500/25 px-1.5 py-0.5 text-[10px] font-bold text-orange-800 dark:text-orange-100">
+                {handoffStats.total}
+              </span>
+            </div>
+          </button>
+        )}
+
         {/* Filtro rápido: Seguimientos para Hoy / Vencidos ordenados por hora */}
         <button
           onClick={() => {
             setDueFollowUpsOnly((v) => {
               const next = !v;
-              if (next) setManualTakeoverOnly(false);
+              if (next) { setManualTakeoverOnly(false); setHandoffOnly(false); }
               return next;
             });
           }}
@@ -554,6 +612,7 @@ export function LeadList({
                 if (next) {
                   setDueFollowUpsOnly(false);
                   setNoFirstContact(false);
+                  setHandoffOnly(false);
                 }
                 return next;
               });
@@ -612,7 +671,7 @@ export function LeadList({
             onClick={() => {
               setNoFirstContact((v) => {
                 const next = !v;
-                if (next) setManualTakeoverOnly(false);
+                if (next) { setManualTakeoverOnly(false); setHandoffOnly(false); }
                 return next;
               });
             }}

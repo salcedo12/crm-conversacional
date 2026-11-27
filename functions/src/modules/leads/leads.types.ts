@@ -138,6 +138,20 @@ export interface Lead {
   aiCitaDeclinedAt?: Timestamp;
   /** Motivo de no interés que registró la IA (categoría = la de lossCategory del análisis). */
   aiNoInterest?: { category: string; reason: string; definitive: boolean; at: Timestamp };
+  /** "Momento de entrar": alerta al asesor mientras la IA atiende (ver ai/advisorHandoff.ts). */
+  advisorHandoff?: {
+    status: 'pending' | 'attended' | 'expired' | 'declined';
+    reason: string;
+    label: string;
+    at: Timestamp;
+    advisorId?: string;
+    notifiedReasons: string[];
+    escalatedAt?: Timestamp;
+    attendedAt?: Timestamp;
+    attendedMinutes?: number;
+  };
+  /** Victoria ya le presentó al asesor (una vez por lead). */
+  advisorHandoffIntroAt?: Timestamp;
   takeoverBy?:      string;           // userId que tomó control manual
   aiDisabledAt?:    Timestamp;        // momento en que se apagó la IA (para SLA de 24h)
   aiTakeoverSlaStatus?: 'pending' | 'compliant' | 'overdue'; // estado SLA 24h tras apagar IA

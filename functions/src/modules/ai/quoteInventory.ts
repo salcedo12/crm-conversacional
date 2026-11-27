@@ -46,6 +46,48 @@ export function inventorySectorFor(sector: string): { projectId: string; sector:
   return hit ? { projectId: hit[1], sector: hit[2] } : null;
 }
 
+/** Sectores de un proyecto que el lead nombró en sus mensajes. */
+export function namedProjectSectors(projectId: string, leadTexts: string[]): string[] {
+  const text = norm(leadTexts.join(' '));
+  return SECTORS.filter(([pattern, project]) => project === projectId && pattern.test(text)).map(([, , sector]) => sector);
+}
+
+const SECTOR_LABELS: Record<string, string> = {
+  'TEXAS': 'Texas', 'COLORADO': 'Colorado', 'LAS VEGAS': 'Las Vegas', 'LOS ANGELES': 'Los Ángeles',
+  'SAN FRANCISCO': 'San Francisco', 'RIO LAGUNILLA': 'Río Lagunilla', 'RIO MEDINA': 'Río Medina',
+  'MAR SANTORINI': 'Mar Santorini', 'MAR CANARIAS': 'Mar Canarias',
+};
+export const sectorLabelOf = (sector: string): string => SECTOR_LABELS[sector] ?? sector;
+
+export type SectorPick =
+  | { kind: 'ok'; sector: string }
+  | { kind: 'ask'; sectors: string[] }
+  | { kind: 'none' };
+
+/**
+ * Los números de terreno se repiten entre sectores del mismo club (en Cañón de Arizona el 42
+ * está en Los Ángeles, San Francisco y Colorado). El sector se deduce por el número: manda el
+ * que nombró el lead; si no, el único donde existe o el único donde está disponible; si hay
+ * varios disponibles, hay que preguntar. Antes la IA adivinaba el sector y decía "no existe".
+ */
+export function pickSectorByNumber(
+  lots: InventoryLot[],
+  projectId: string,
+  terreno: string,
+  named: string[]
+): SectorPick {
+  const key = lotKey(terreno);
+  const projectSectors = SECTORS.filter(([, project]) => project === projectId).map(([, , sector]) => sector);
+  const candidates = lots.filter((l) => lotKey(l.n) === key && projectSectors.includes(norm(l.sec)));
+  if (candidates.length === 0) return { kind: 'none' };
+  const namedHit = candidates.find((l) => named.includes(norm(l.sec)));
+  if (namedHit) return { kind: 'ok', sector: norm(namedHit.sec) };
+  if (candidates.length === 1) return { kind: 'ok', sector: norm(candidates[0].sec) };
+  const available = candidates.filter((l) => norm(l.s || 'DISPONIBLE') === 'DISPONIBLE');
+  if (available.length === 1) return { kind: 'ok', sector: norm(available[0].sec) };
+  return { kind: 'ask', sectors: (available.length ? available : candidates).map((l) => sectorLabelOf(norm(l.sec))) };
+}
+
 /** Estado del terreno en el inventario, o null si no aparece. */
 export function lotStatus(lots: InventoryLot[], sector: string, terreno: string): string | null {
   const key = lotKey(terreno);

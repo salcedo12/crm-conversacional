@@ -99,6 +99,8 @@ export function InboxNotifications() {
   const [currentTokenId, setCurrentTokenId] = useState<string | null>(() => getCurrentPushTokenId());
   const knownRef = useRef<Map<string, number>>(new Map());
   const initializedRef = useRef(false);
+  // Margen de 1 min: un lead creado justo mientras cargaba la bandeja también avisa.
+  const mountedAtRef = useRef(Date.now() - 60_000);
   const hideTimerRef = useRef<number | null>(null);
   const originalTitleRef = useRef(document.title);
 
@@ -177,10 +179,28 @@ export function InboxNotifications() {
       const lastInbound = inboundMillis(lead);
       nextKnown.set(lead.id, lastInbound);
 
-      if (!initializedRef.current || lastInbound === 0) continue;
+      if (!initializedRef.current) continue;
 
       const previousInbound = knownRef.current.get(lead.id);
-      if (previousInbound === undefined) continue;
+
+      // Lead que no estaba en la bandeja y se creó después de abrir el CRM: entró
+      // un dato nuevo (pauta, formulario, web o WhatsApp 317). Los de formulario
+      // no tienen mensaje entrante del cliente, por eso se miran aparte.
+      if (previousInbound === undefined) {
+        const createdAt = lead.createdAt?.toMillis?.() ?? 0;
+        if (createdAt >= mountedAtRef.current) {
+          nextEvents.push({
+            id: `${lead.id}-new`,
+            leadId: lead.id,
+            title: 'Nuevo lead',
+            body: `${leadName(lead)}: ${lead.lastMessageText ?? 'Entró un dato nuevo'}`,
+            createdAt: Math.max(createdAt, lastInbound),
+          });
+        }
+        continue;
+      }
+
+      if (lastInbound === 0) continue;
 
       if (lastInbound > previousInbound) {
         nextEvents.push({

@@ -104,7 +104,13 @@ export function TemplateForm({ initial, onSave, onCancel }: TemplateFormProps) {
   };
 
   const setHeaderType = (t: TemplateHeaderType) => {
-    setForm((prev) => ({ ...prev, headerType: t, header: '', headerMediaUrl: undefined, headerMediaFilename: undefined }));
+    // Se quitan las claves (no undefined): el SDK las mandaría como null y el backend las rechaza.
+    setForm((prev) => {
+      const next = { ...prev, headerType: t, header: '' };
+      delete next.headerMediaUrl;
+      delete next.headerMediaFilename;
+      return next;
+    });
   };
 
   // ── Botones ───────────────────────────────────────────────────────────────

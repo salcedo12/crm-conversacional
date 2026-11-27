@@ -7,6 +7,7 @@ import { leadsRepository } from '../leads/leads.repository';
 import { assignLead } from '../leads/leadAssignment.service';
 import { evaluateExclusivityOnReentry } from '../leads/leadExclusivity.service';
 import { messagesRepository } from '../messages/messages.repository';
+import { sendNewLeadPush } from '../messages/pushNotifications.service';
 import { templatesRepository } from '../templates/templates.repository';
 import { sendTemplateToLead } from '../messages/templateSender.service';
 import { leadFormsRepository } from './leadForms.repository';
@@ -264,6 +265,7 @@ export async function processLeadgenEvent(value: LeadgenValue): Promise<void> {
     }
   }
 
+  const createdNow = !lead;
   if (!lead) {
     lead = await leadsRepository.create(companyId, {
       companyId,
@@ -320,6 +322,10 @@ export async function processLeadgenEvent(value: LeadgenValue): Promise<void> {
     lastMessageText: '📋 Lead de formulario (Meta Ads)',
     lastMessageAt:   now,
   });
+
+  // Avisar al asesor (o a los admins si quedó sin asesor) que entró el dato.
+  // Antes no se notificaba nada hasta que el cliente respondiera la bienvenida.
+  await sendNewLeadPush(companyId, lead, { kind: 'form', reentry: !createdNow });
 
   // Abrir la conversación por WhatsApp con una plantilla de bienvenida (si existe).
   if (!phone) {

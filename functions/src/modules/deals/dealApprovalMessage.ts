@@ -55,6 +55,9 @@ export interface DealApprovalFormattedDetails {
 }
 
 const MAX_V1_TOTAL_PARAMS_CHARS = 780;
+/** El texto fijo de la v2 ocupa 249 caracteres; Meta rechaza el cuerpo si pasa de 1024. */
+const MAX_V2_TOTAL_PARAMS_CHARS = 770;
+const MIN_V2_PAYMENT_CHARS = 300;
 const NO_REFERRAL_KEYS = new Set([
   '', 'na', 'noaplica', 'naplica', 'no', 'ninguno', 'ninguna', 'nadie', 'nada', 'sinreferido', 'sinreferida',
   'noreferido', 'notiene', 'noha', 'nohay', 'x', '0', 'none', 'null',
@@ -256,10 +259,14 @@ export function buildApprovalTemplateV2Params(ctx: DealApprovalMessageContext): 
   const extraInfoSegments: string[] = [];
   if (d.referredBy) extraInfoSegments.push(`Referido: ${oneLine(d.referredBy, 80)}`);
   if (d.notes) extraInfoSegments.push(`Obs: ${oneLine(d.notes, 200)}`);
-  const p7 = extraInfoSegments.length ? extraInfoSegments.join(' | ') : 'Sin referido ni observaciones';
+  const extraInfo = extraInfoSegments.length ? extraInfoSegments.join(' | ') : 'Sin referido ni observaciones';
 
-  const used = p1.length + p2.length + p3.length + p4.length + p5.length + p7.length;
-  const p6 = fitSegmentedDetail(paymentSegments, Math.max(200, MAX_V1_TOTAL_PARAMS_CHARS - used));
+  // La forma de pago tiene prioridad: referido y observaciones solo usan lo que ella deja libre.
+  const available = MAX_V2_TOTAL_PARAMS_CHARS - (p1.length + p2.length + p3.length + p4.length + p5.length);
+  const paymentLength = paymentSegments.map((s) => s.text).join(' | ').length;
+  const infoBudget = Math.min(available - Math.min(paymentLength, MIN_V2_PAYMENT_CHARS), 300);
+  const p7 = extraInfo.length <= infoBudget ? extraInfo : `${oneLine(extraInfo, Math.max(1, infoBudget - 1))}…`;
+  const p6 = fitSegmentedDetail(paymentSegments, Math.max(1, available - p7.length));
 
   return [p1, p2, p3, p4, p5, p6, p7];
 }

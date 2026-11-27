@@ -5,6 +5,7 @@ import { channelBadge, sourceBadge } from '../utils/inboxes';
 import { phoneCountry }        from '../utils/phoneCountry';
 import { FLAG_URLS }           from '../utils/flagAssets';
 import { getManualTakeoverSlaInfo } from '../utils/manualTakeoverSla';
+import { getHandoffBadge } from '../utils/advisorHandoff';
 import type { Lead }          from '../types';
 
 export function parseFollowUpMillis(dateStr?: string | null): number | null {
@@ -55,6 +56,7 @@ export function LeadListItem({ lead, isSelected, isUnread, onClick }: LeadListIt
   const followUpMs  = parseFollowUpMillis(lead.nextFollowUpDate);
   const followUp    = followUpMs ? formatFollowUpBadge(followUpMs) : null;
   const manualSla   = getManualTakeoverSlaInfo(lead);
+  const handoff     = getHandoffBadge(lead);
 
   return (
     <button
@@ -90,6 +92,18 @@ export function LeadListItem({ lead, isSelected, isUnread, onClick }: LeadListIt
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {handoff && (
+          <span
+            className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold truncate max-w-[190px] ${
+              handoff.overdue
+                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-200 border-rose-500/50 animate-pulse'
+                : 'bg-orange-500/15 text-orange-700 dark:text-orange-200 border-orange-500/50'
+            }`}
+            title={handoff.title}
+          >
+            {handoff.short}
+          </span>
+        )}
         <AiStatusBadge aiEnabled={lead.aiEnabled} />
         {manualSla && (
           <span

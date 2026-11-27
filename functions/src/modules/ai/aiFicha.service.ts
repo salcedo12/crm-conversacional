@@ -101,10 +101,35 @@ export function nextStageAndStatus(
   return { pipelineStage: plan.pipelineStage, status: plan.status };
 }
 
+/**
+ * El lead busca algo muy por debajo del precio de entrada (desde $129.990.000): "lotes de un precio
+ * inferior a 20 millones", "presupuesto máximo de 30 millones". No cuenta bonos, cuotas, la
+ * inicial ni si piensa financiar el resto ("tengo 50 millones y el resto a cuotas").
+ */
+export function budgetBelowFloor(text: string): boolean {
+  const t = String(text ?? '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^A-Z0-9]+/g, ' ').trim();
+  if (/\b(RESTO|SALDO|FINANCIA\w*|A PLAZOS|A CUOTAS|EN CUOTAS|INICIAL|SEPARAR|SEPARACION)\b/.test(t)) return false;
+  if (!/\b(INFERIOR|MENOS|HASTA|MAXIMO|PRESUPUESTO|TENGO|CUENTO|BUSCO|BUSCANDO|ALCANZA|ECONOMIC\w*|POR DEBAJO|ALGO DE|PRECIO|VALOR)\b/.test(t)) return false;
+  const re = /\b(\d{1,2}) ?(MILLONES|MILLON|MILL|MILLS|MM|M)\b|\b(\d{1,2}) 000 000\b/g;
+  for (let m = re.exec(t); m; m = re.exec(t)) {
+    const amount = Number(m[1] ?? m[3]);
+    const before = t.slice(Math.max(0, m.index - 25), m.index);
+    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 18);
+    if (/\b(BONO|BONOS|DESCUENTO|CUOTA|CUOTAS|MENSUAL\w*)( DE)? ?$/.test(before)) continue;
+    if (/^ ?(MENSUAL\w*|AL MES|POR MES|DE CUOTA|MES|MESES)\b/.test(after)) continue;
+    // Desde $129.990.000 con bono de hasta $50 millones ≈ $80 millones: por debajo de 70 no alcanza.
+    if (amount > 0 && amount < 70) return true;
+  }
+  return false;
+}
+
 /** Detecta en el mensaje del lead que el precio o su presupuesto es la objeción. */
 export function detectsBudgetObjection(text: string): boolean {
   const t = text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  return /\bno me alcanza\b|\b(muy|demasiado|super) caro\b|\bes (mucha|demasiada) plata\b|\bno tengo (tanto|esa plata|ese dinero|para eso)\b|\b(solo|apenas|a penas) tengo\b|\btengo (apenas |a penas |solo )?\d+ ?(millones|m)\b|\bmi presupuesto (es|son|no)\b|\bfuera de mi presupuesto\b|\bse (me )?sale (de|del) (mi )?presupuesto\b|\bpresupuesto (maximo|limite)\b|\bno me alca(n)?za\b|\bfuera de (mi )?alcance\b|\bno (tengo|cuento con) (el|ese|tanto) (dinero|presupuesto|capital)\b/.test(t);
+  if (budgetBelowFloor(text)) return true;
+  if (/\b(carisim|costosisim|elevadisim)\w*/.test(t)) return true;
+  return /\bno me alcanza\b|\b(muy|demasiado|demasiados|super|bastante) (caros?|costos[oa]s?|elevad[oa]s?)\b|\bno (tiene|tengo|alcanza|me alcanza|me da|da)( \w+){0,3} presupuesto\b|\bes (mucha|demasiada) plata\b|\bno tengo (tanto|esa plata|ese dinero|para eso)\b|\b(solo|apenas|a penas) tengo\b|\btengo (apenas |a penas |solo )?\d+ ?(millones|m)\b|\bmi presupuesto (es|son|no)\b|\bfuera de mi presupuesto\b|\bse (me )?sale (de|del) (mi )?presupuesto\b|\bpresupuesto (maximo|limite)\b|\bno me alca(n)?za\b|\bfuera de (mi )?alcance\b|\bno (tengo|cuento con) (el|ese|tanto) (dinero|presupuesto|capital)\b/.test(t);
 }
 
 /** Texto de la próxima cita del lead para la ficha ("10 nov, 3:00 p. m."). */

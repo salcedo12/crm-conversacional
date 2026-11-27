@@ -4,6 +4,7 @@ import { logger } from '../../utils/logger';
 import { leadsRepository } from './leads.repository';
 import { assignLead } from './leadAssignment.service';
 import { messagesRepository } from '../messages/messages.repository';
+import { sendNewLeadPush } from '../messages/pushNotifications.service';
 import { templatesRepository } from '../templates/templates.repository';
 import { sendTemplateToLead } from '../messages/templateSender.service';
 import { toNormalizedPhone, phoneTail } from '../../utils/phone';
@@ -176,6 +177,9 @@ export async function ingestWebLead(input: WebLeadInput): Promise<WebLeadResult>
     lastMessageText: '🌐 Lead del formulario web',
     lastMessageAt:   now,
   });
+
+  // Avisar al asesor (o a los admins si quedó sin asesor) que entró el dato.
+  await sendNewLeadPush(companyId, lead, { kind: 'web', reentry: !created });
 
   // Bienvenida por WhatsApp: solo para leads NUEVOS y si hay plantilla + teléfono.
   let welcomeSent = false;

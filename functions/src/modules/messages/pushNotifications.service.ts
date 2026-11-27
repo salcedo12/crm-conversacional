@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { db, messaging } from '../../lib/admin';
 import { logger } from '../../utils/logger';
+import { ADMIN_ROLES } from '../../lib/authContext';
 import type { Lead } from '../leads/leads.types';
 import type { Message } from './messages.types';
 
@@ -185,8 +186,9 @@ export async function sendAdvisorPush(
     successCount: response.successCount,
     failureCount: response.failureCount,
     failureCodes: response.responses
-      .filter((result) => !result.success)
-      .map((result, index) => ({
+      .map((result, index) => ({ result, index }))
+      .filter(({ result }) => !result.success)
+      .map(({ result, index }) => ({
         tokenId: tokenDocs[index]?.id,
         platform: tokenDocs[index]?.platform,
         code: result.error?.code,
@@ -216,7 +218,102 @@ export async function sendLeadReassignedPush(companyId: string, lead: Lead, newA
   await sendAdvisorPush(companyId, newAdvisorId, payload);
 }
 
+/** Admins/gerentes activos: reciben el aviso cuando un lead nuevo queda sin asesor. */
+async function activeAdminIds(companyId: string): Promise<string[]> {
+  const snap = await db.collection('companies').doc(companyId).collection('users')
+    .where('active', '==', true)
+    .where('role', 'in', ADMIN_ROLES)
+    .get();
+  return snap.docs.map((doc) => doc.id);
+}
+
+/** Etiqueta corta del canal por el que entró el lead (para el título del push). */
+export function newLeadOriginLabel(lead: Pick<Lead, 'source'>, kind: NewLeadKind): string {
+  if (kind === 'form') return 'de pauta (formulario)';
+  if (kind === 'web') return 'de la página web';
+  if (lead.source === 'meta_ads') return 'de pauta 317';
+  if (lead.source === 'google_ads') return 'de Google 317';
+  return 'al 317';
+}
+
+export type NewLeadKind = 'form' | 'web' | 'whatsapp';
+
+/** Ventana para considerar que el mensaje entrante es el que CREÓ el lead. */
+const NEW_LEAD_WINDOW_MS = 2 * 60 * 1000;
+
+function isBrandNewLead(lead: Lead, message: Message): boolean {
+  const created = lead.createdAt?.toMillis?.();
+  const msgAt = message.createdAt?.toMillis?.() ?? Date.now();
+  return typeof created === 'number' && Math.abs(msgAt - created) <= NEW_LEAD_WINDOW_MS;
+}
+
+/**
+ * Aviso de "entró un dato": se manda en CADA lead nuevo (pauta, formulario, web,
+ * WhatsApp 317) y cuando un lead existente vuelve a dejar sus datos. Va al asesor
+ * asignado; si el lead quedó sin asesor, va a los admins para que nadie lo pierda.
+ * No lanza: un fallo de push nunca debe tumbar la entrada del lead.
+ */
+export async function sendNewLeadPush(
+  companyId: string,
+  lead: Lead,
+  opts: { kind: NewLeadKind; reentry?: boolean; preview?: string }
+): Promise<void> {
+  try {
+    const name = leadName(lead);
+    const origin = newLeadOriginLabel(lead, opts.kind);
+    const campaign = lead.sourceMeta?.headline || lead.fuenteUbicacion;
+    const details = [
+      lead.phone && lead.phone !== name ? lead.phone : '',
+      opts.preview ? `"${opts.preview}"` : (campaign ? campaign : ''),
+    ].filter(Boolean).join(' · ');
+    const url = `/dashboard/inbox?lead=${lead.id}`;
+
+    if (lead.assignedTo) {
+      const result = await sendAdvisorPush(companyId, lead.assignedTo, {
+        title:  opts.reentry ? `🔁 ${name} volvió a dejar sus datos` : `🆕 Nuevo lead ${origin}: ${name}`,
+        body:   details ? `${details}. Contáctalo ya.` : 'Contáctalo ya.',
+        url,
+        type:   opts.reentry ? 'lead-reentry' : 'new-lead',
+        leadId: lead.id,
+      });
+      if (result.successCount === 0) {
+        logger.warn('[Push] Lead nuevo sin entrega al asesor (sin dispositivos o tokens fallidos)', {
+          companyId, leadId: lead.id, assignedTo: lead.assignedTo,
+          tokenCount: result.tokenCount, failureCount: result.failureCount,
+        });
+      }
+      return;
+    }
+
+    if (opts.reentry) return;
+    const admins = await activeAdminIds(companyId);
+    logger.warn('[Push] Lead nuevo SIN asesor: se avisa a admins', {
+      companyId, leadId: lead.id, adminCount: admins.length,
+    });
+    await Promise.all(admins.map((adminId) =>
+      sendAdvisorPush(companyId, adminId, {
+        title:  `⚠️ Lead nuevo sin asesor: ${name}`,
+        body:   `Entró ${origin}${details ? ` (${details})` : ''} y no se pudo asignar. Asígnalo manualmente.`,
+        url,
+        type:   'new-lead-unassigned',
+        leadId: lead.id,
+      }).catch(() => undefined)
+    ));
+  } catch (err) {
+    logger.warn('[Push] No se pudo enviar aviso de lead nuevo', {
+      companyId, leadId: lead.id, err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export async function sendInboundLeadPush(companyId: string, lead: Lead, message: Message): Promise<void> {
+  // Primer mensaje de un lead recién creado por WhatsApp (pauta click-to-WhatsApp,
+  // botón web u orgánico al 317): se notifica como LEAD NUEVO, con el mensaje.
+  if (isBrandNewLead(lead, message)) {
+    await sendNewLeadPush(companyId, lead, { kind: 'whatsapp', preview: preview(message) });
+    return;
+  }
+
   const name = leadName(lead);
   const payload = {
     title:  `Meraki CRM - ${name}`,

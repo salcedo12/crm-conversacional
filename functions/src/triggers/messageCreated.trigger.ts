@@ -9,6 +9,7 @@ import { getYcloudConfigForCompany } from '../modules/companies/channelCredentia
 import { normalizeBusinessNumber } from '../modules/whatsapp/inbox';
 import type { Message } from '../modules/messages/messages.types';
 import { messagesRepository } from '../modules/messages/messages.repository';
+import { evaluateAdvisorHandoff, markAdvisorHandoffAttended } from '../modules/ai/advisorHandoff.service';
 
 const SALES_INBOX_PHONE = '+573176820728';
 
@@ -94,6 +95,13 @@ export const onMessageCreated = onDocumentCreated(
       }
     }
 
+    // El asesor escribió (por la línea de ventas o por la suya): se cierra la alerta "momento de entrar".
+    if (data.direction === 'outbound' && data.senderType === 'advisor') {
+      await markAdvisorHandoffAttended(companyId, leadId).catch((err) => {
+        logger.warn('[Trigger] No se pudo cerrar la alerta de momento de entrar', { leadId, err: String(err) });
+      });
+    }
+
     // Solo procesar mensajes inbound del lead
     if (data.direction !== 'inbound' || data.senderType !== 'lead') {
       return;
@@ -152,6 +160,11 @@ export const onMessageCreated = onDocumentCreated(
       userMessage: data.content ?? '',
       mediaUrl:   data.mediaUrl,
       mediaType:  data.mediaType,
+    });
+
+    // ¿Llegó el momento de que entre el asesor? (precio tras el plano, cotización, cita, llamada…)
+    await evaluateAdvisorHandoff(companyId, leadId, messageId).catch((err) => {
+      logger.warn('[Trigger] No se pudo evaluar el momento de entrar', { leadId, err: err instanceof Error ? err.message : String(err) });
     });
   }
 );

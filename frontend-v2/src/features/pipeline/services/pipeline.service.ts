@@ -8,7 +8,7 @@ import {
   PIPELINE_STAGES, PIPELINE_GROUPS, type PipelineCardItem,
   type PipelineStageConfig, type PipelineGroup,
 } from '../types/pipeline.types';
-import { isAdvisorMatch, MERAKI_OFFICIAL_ADVISORS } from '@/features/commercial/services/commercialReports.service';
+import { isAdvisorMatch, isRealCommercialFollowUp, MERAKI_OFFICIAL_ADVISORS } from '@/features/commercial/services/commercialReports.service';
 
 export function getStageConfig(stageId: string): PipelineStageConfig {
   return PIPELINE_STAGES.find((s) => s.id === stageId) || PIPELINE_STAGES[0];
@@ -89,6 +89,7 @@ export function derivePipelineStage(data: Record<string, unknown>): PipelineStag
  */
 export function parseDate(ts: unknown): Date | null {
   if (!ts) return null;
+  if (ts instanceof Date) return isNaN(ts.getTime()) ? null : ts;
   if (ts instanceof Timestamp) return ts.toDate();
   if (typeof (ts as any).toDate === 'function') return (ts as any).toDate();
   if (typeof ts === 'object' && ('_seconds' in (ts as any) || 'seconds' in (ts as any))) {
@@ -96,11 +97,78 @@ export function parseDate(ts: unknown): Date | null {
     return new Date(s * 1000);
   }
   if (typeof ts === 'string' || typeof ts === 'number') {
-    const clean = String(ts).trim().replace(' ', 'T');
+    const raw = String(ts).trim();
+    const clean = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T12:00:00` : raw.replace(' ', 'T');
     const d = new Date(clean);
     if (!isNaN(d.getTime())) return d;
   }
   return null;
+}
+
+const AUDIT_ONLY_FOLLOW_UP_ACTIONS = new Set(['cambio_asesor', 'cambio_fuente', 'traslado_comercial']);
+
+/**
+ * Determina si una bitácora representa un movimiento de etapa, diligenciamiento
+ * o actualización real de ficha (excluyendo traslados, auditorías de sistema e importaciones).
+ */
+export function isRealFichaOrStageMovement(bitacora: any): boolean {
+  if (!bitacora || typeof bitacora !== 'object') return false;
+  if (bitacora.system === true) return false;
+  if (AUDIT_ONLY_FOLLOW_UP_ACTIONS.has(String(bitacora.type || '').trim())) return false;
+
+  const action = String(bitacora.action || '').trim();
+  const description = String(bitacora.description || '').trim();
+
+  if (
+    action.startsWith('Cambio a ') ||
+    action === 'Descarte / No Interesado' ||
+    action === 'Actualización de Ficha' ||
+    action.startsWith('Negocio ·')
+  ) {
+    return true;
+  }
+
+  return isRealCommercialFollowUp(action, description);
+}
+
+/**
+ * Verifica si un lead tuvo movimiento o actualización real de su ficha/etapa
+ * dentro del rango [effectiveStart, effectiveEnd].
+ * No toma en cuenta `updatedAt` genérico, `lastMessageAt`, `createdAt`, ni traslados/reasignaciones.
+ */
+export function hasFichaActivityInPeriod(
+  data: Record<string, any>,
+  effectiveStart: Date,
+  effectiveEnd: Date
+): boolean {
+  const inPeriod = (d: Date | null): boolean => !!d && d >= effectiveStart && d <= effectiveEnd;
+  const meta = (data.metadata || {}) as Record<string, any>;
+
+  const lastFollowUpAction = String(data.lastFollowUpAction || '').trim();
+  if (!AUDIT_ONLY_FOLLOW_UP_ACTIONS.has(lastFollowUpAction)) {
+    if (inPeriod(parseDate(data.lastFollowUpAt))) return true;
+  }
+
+  const shText = String(data.smartHomeLastBitacoraText || '').trim();
+  const shAction = String(data.smartHomeLastActionLabel || '').trim();
+  if (shText && isRealCommercialFollowUp(shAction, shText)) {
+    if (inPeriod(parseDate(data.smartHomeLastBitacoraAt))) return true;
+  }
+
+  if (inPeriod(parseDate(data.pipelineStageUpdatedAt))) return true;
+  if (inPeriod(parseDate(data.lastAiFichaAt))) return true;
+
+  const allBitacoras = [
+    ...(Array.isArray(data.bitacoras) ? data.bitacoras : []),
+    ...(Array.isArray(meta.smarthomeBitacoras) ? meta.smarthomeBitacoras : []),
+    ...(Array.isArray(data.smarthomeBitacoras) ? data.smarthomeBitacoras : []),
+  ];
+
+  return allBitacoras.some((b) => {
+    if (!isRealFichaOrStageMovement(b)) return false;
+    const bDate = parseDate(b.fecha || b.lastDate || b.date);
+    return inPeriod(bDate);
+  });
 }
 
 /**
@@ -325,45 +393,63 @@ export async function fetchPipelineCards(
     const startTs = Timestamp.fromDate(effectiveStart);
     const endTs = Timestamp.fromDate(effectiveEnd);
 
-    // Leads con seguimiento registrado en el período
+    // Leads con ficha, seguimiento o movimiento de etapa dentro del período
     queriesToRun.push(
-      getDocs(query(leadCol, ...scope, where('lastFollowUpAt', '>=', startTs), where('lastFollowUpAt', '<=', endTs), limit(500)))
+      getDocs(query(leadCol, ...scope, where('lastFollowUpAt', '>=', startTs), where('lastFollowUpAt', '<=', endTs), limit(Math.max(maxLimit, 1000))))
     );
-    // Leads captados/creados en el período
+
+    if (opts.scopeAssignedTo) {
+      // Para asesores con cartera propia, cubrir también fichas IA / SmartHome / bitácoras previas sin requerir índices compuestos extra
+      queriesToRun.push(
+        getDocs(query(leadCol, ...scope, limit(maxLimit)))
+      );
+    } else {
+      queriesToRun.push(
+        getDocs(query(leadCol, where('lastFollowUpAt', '>=', startTs), orderBy('lastFollowUpAt', 'desc'), limit(maxLimit)))
+      );
+      queriesToRun.push(
+        getDocs(query(leadCol, where('smartHomeLastBitacoraAt', '>=', startTs), where('smartHomeLastBitacoraAt', '<=', endTs), limit(maxLimit)))
+      );
+      queriesToRun.push(
+        getDocs(query(leadCol, where('lastAiFichaAt', '>=', startTs), where('lastAiFichaAt', '<=', endTs), limit(maxLimit)))
+      );
+      queriesToRun.push(
+        getDocs(query(leadCol, where('pipelineStageUpdatedAt', '>=', startTs), where('pipelineStageUpdatedAt', '<=', endTs), limit(maxLimit)))
+      );
+    }
+
+    if (opts.advisorId && opts.advisorId !== 'all' && !opts.scopeAssignedTo) {
+      queriesToRun.push(
+        getDocs(query(leadCol, where('assignedTo', '==', opts.advisorId), limit(maxLimit)))
+      );
+    }
+  } else {
+    // Histórico completo: muestra general de leads con etapa, asesor o actividad reciente
+    if (!opts.scopeAssignedTo) {
+      queriesToRun.push(
+        getDocs(query(leadCol, where('pipelineStage', '!=', null), limit(300)))
+      );
+      queriesToRun.push(
+        getDocs(query(leadCol, orderBy('lastFollowUpAt', 'desc'), limit(maxLimit)))
+      );
+    }
+
+    if (opts.advisorId && opts.advisorId !== 'all') {
+      queriesToRun.push(
+        getDocs(query(leadCol, where('assignedTo', '==', opts.advisorId), limit(maxLimit)))
+      );
+    }
+
     queriesToRun.push(
-      getDocs(query(leadCol, ...scope, where('createdAt', '>=', startTs), where('createdAt', '<=', endTs), limit(500)))
-    );
-    // Leads asignados en el período
-    queriesToRun.push(
-      getDocs(query(leadCol, ...scope, where('advisorAssignedAt', '>=', startTs), where('advisorAssignedAt', '<=', endTs), limit(300)))
+      (async () => {
+        try {
+          return await getDocs(query(leadCol, ...scope, orderBy('lastMessageAt', 'desc'), limit(maxLimit)));
+        } catch {
+          return await getDocs(query(leadCol, ...scope, limit(maxLimit)));
+        }
+      })()
     );
   }
-
-  // Leads con etapa explícita de embudo (para un asesor ya los cubre la
-  // consulta por assignedTo de abajo; evita un índice extra assignedTo+pipelineStage)
-  if (!opts.scopeAssignedTo) {
-    queriesToRun.push(
-      getDocs(query(leadCol, where('pipelineStage', '!=', null), limit(300)))
-    );
-  }
-
-  // Si se filtra por asesor por UID
-  if (opts.advisorId && opts.advisorId !== 'all') {
-    queriesToRun.push(
-      getDocs(query(leadCol, where('assignedTo', '==', opts.advisorId), limit(maxLimit)))
-    );
-  }
-
-  // Muestra general reciente ordenada por última actividad o creación
-  queriesToRun.push(
-    (async () => {
-      try {
-        return await getDocs(query(leadCol, ...scope, orderBy('lastMessageAt', 'desc'), limit(maxLimit)));
-      } catch {
-        return await getDocs(query(leadCol, ...scope, limit(maxLimit)));
-      }
-    })()
-  );
 
   const queryResults = await Promise.allSettled(queriesToRun);
   queryResults.forEach((res) => {
@@ -407,37 +493,11 @@ export async function fetchPipelineCards(
       if (!belongs) return;
     }
 
-    // ── FILTRO ESTRICTO DE FECHA / SEGUIMIENTO ──
-    // "que si selecciona tal fecha a tal fecha, que sean los prospectos que les han hecho seguimiento esos días"
+    // ── FILTRO ESTRICTO DE FECHA / MOVIMIENTO DE FICHA ──
+    // Solo incluir leads cuyas fichas o etapas se movieron o actualizaron en el rango seleccionado
     if (!isHistorical && effectiveStart && effectiveEnd) {
-      const createdDate = parseDate(data.createdAt);
-      const followUpDate = parseDate(data.lastFollowUpAt) || parseDate(data.smartHomeLastBitacoraAt);
-      const assignedDate = parseDate(data.advisorAssignedAt) || parseDate(data.transferDate);
-      const messageDate = parseDate(data.lastMessageAt);
-      const updatedDate = parseDate(data.updatedAt);
-
-      const allBitacoras = [
-        ...(Array.isArray(data.bitacoras) ? data.bitacoras : []),
-        ...(Array.isArray(meta.smarthomeBitacoras) ? meta.smarthomeBitacoras : []),
-        ...(Array.isArray(data.smarthomeBitacoras) ? data.smarthomeBitacoras : []),
-      ];
-
-      const hasBitacoraInPeriod = allBitacoras.some((b) => {
-        if (!b) return false;
-        const bDate = parseDate(b.fecha || b.lastDate || b.date);
-        return bDate ? bDate >= effectiveStart! && bDate <= effectiveEnd! : false;
-      });
-
-      const hasCreationInPeriod = createdDate ? createdDate >= effectiveStart && createdDate <= effectiveEnd : false;
-      const hasFollowUpInPeriod = followUpDate ? followUpDate >= effectiveStart && followUpDate <= effectiveEnd : false;
-      const hasAssignedInPeriod = assignedDate ? assignedDate >= effectiveStart && assignedDate <= effectiveEnd : false;
-      const hasMessageInPeriod = messageDate ? messageDate >= effectiveStart && messageDate <= effectiveEnd : false;
-      const hasUpdateInPeriod = updatedDate ? updatedDate >= effectiveStart && updatedDate <= effectiveEnd : false;
-
-      const hasActivityInPeriod = hasBitacoraInPeriod || hasFollowUpInPeriod || hasCreationInPeriod || hasAssignedInPeriod || hasMessageInPeriod || hasUpdateInPeriod;
-
-      if (!hasActivityInPeriod) {
-        return; // Excluir si no tuvo seguimiento, bitácora ni actividad en el período
+      if (!hasFichaActivityInPeriod(data, effectiveStart, effectiveEnd)) {
+        return;
       }
     }
 
@@ -547,7 +607,14 @@ export async function fetchPipelineCards(
       return db - da;
     });
 
-    const latestBitacora = rawCombinedBitacoras.length > 0 ? rawCombinedBitacoras[0] : null;
+    const realBitacoras = rawCombinedBitacoras.filter((b) => isRealFichaOrStageMovement(b));
+    const latestRealInPeriod = (!isHistorical && effectiveStart && effectiveEnd)
+      ? realBitacoras.find((b) => {
+          const d = parseDate(b?.fecha || b?.lastDate || b?.date);
+          return !!d && d >= effectiveStart! && d <= effectiveEnd!;
+        })
+      : null;
+    const latestBitacora = latestRealInPeriod || realBitacoras[0] || rawCombinedBitacoras[0] || null;
     let lastBitacoraText: string | undefined;
     let lastBitacoraDateStr: string | undefined;
 
@@ -616,9 +683,9 @@ export async function updateLeadPipelineStage(
   else if (stage.group === 'linea') statusUpdate = 'qualified';
   else if (stage.id === 'contactado' || stage.id === 'envio_info') statusUpdate = 'active';
 
-  // Registrar nota de bitácora y seguimiento comercial real
+  // Registrar nota de bitácora y seguimiento comercial real (Hora Colombia UTC-5)
   const isLostStage = stage.group === 'no_interesado' || stage.id.startsWith('no_interesado') || stage.id === 'cancelado';
-  const nowFormatted = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const nowFormatted = new Date(Date.now() - 5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
   const actionName = isLostStage ? 'Descarte / No Interesado' : `Cambio a ${stage.label}`;
   const bitacoraEntry = {
     fecha: nowFormatted,
@@ -633,6 +700,7 @@ export async function updateLeadPipelineStage(
     pipelineGroup: stage.group,
     pipelineProbability: stage.probability,
     pipelineStageLabel: stage.label,
+    pipelineStageUpdatedAt: serverTimestamp(),
     ...(statusUpdate ? { status: statusUpdate } : {}),
     lastFollowUpAt: serverTimestamp(),
     lastFollowUpAction: isLostStage ? 'descarte_no_interesado' : 'cambio_etapa',

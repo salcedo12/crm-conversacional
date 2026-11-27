@@ -116,6 +116,29 @@ describe('dealApprovalMessage', () => {
     expect(params[5]).toContain('Obs:');
   });
 
+  it('la plantilla v2 nunca supera 1024 caracteres (249 de texto fijo) y conserva las cesantías', () => {
+    const base = baseContext();
+    const params = buildApprovalTemplateV2Params(baseContext({
+      requesterName: 'R'.repeat(60),
+      advisorName: 'A'.repeat(60),
+      buyerNames: 'C'.repeat(200),
+      lot: { ...base.lot, sector: 'S'.repeat(60) },
+      proposal: {
+        ...base.proposal,
+        listPrice: 180_000_000,
+        separationSummary: 's'.repeat(400),
+        ordinarySummary: 'o'.repeat(400),
+        extraordinarySummary: 'e'.repeat(800),
+        referredBy: 'j'.repeat(150),
+        notes: 'n'.repeat(1500),
+      },
+    }));
+    expect(params.join('').length + 249).toBeLessThanOrEqual(1024);
+    expect(params[5]).toContain('Cesantías: $ 15.000.000 (Porvenir) · Saldo cuotas: $149.771.648');
+    expect(params[5]).toContain('Extraordinarias:');
+    expect(params[6]).toContain('Referido:');
+  });
+
   it('construye mensaje de texto de respaldo y parámetros v2 completos', () => {
     const ctx = baseContext();
     const details = buildDealApprovalDetails(ctx);

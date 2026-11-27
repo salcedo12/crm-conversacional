@@ -13,6 +13,7 @@ import type { Message }        from '../modules/messages/messages.types';
 import { hasPendingAppointment } from '../modules/appointments/appointments.service';
 import { personFirstName } from '../modules/ai/personName';
 import { buildSameDayFollowUp } from '../modules/ai/followUpText';
+import { detectsDeclineCue } from '../modules/ai/aiOrchestrator.service';
 
 const BOGOTA_OFFSET_MS = 5 * 3600_000; // Bogotá es UTC-5 todo el año
 const SEND_FROM_HOUR = 8;
@@ -106,8 +107,9 @@ async function processFollowUpTask(
     return;
   }
 
-  // 2. IA activa para este lead?
-  if (!lead.aiEnabled) {
+  // 2. IA activa para este lead? Un lead perdido (lo calificó la IA o el asesor) no recibe más
+  //    seguimientos: a Mary le llegaron dos plantillas después de quedar como "No interesado".
+  if (!lead.aiEnabled || lead.status === 'lost' || lead.aiNoInterest?.definitive) {
     await followUpsRepository.markCancelled(companyId, taskId);
     logger.info('[FollowUps] IA pausada — cancelando follow-up', { leadId, taskId });
     return;
@@ -234,6 +236,15 @@ async function processFollowUpTask(
   if ((lead as { aiSameDayFollowUpAt?: Timestamp }).aiSameDayFollowUpAt) {
     await followUpsRepository.markCancelled(companyId, taskId);
     logger.info('[FollowUps] Ya se envió el mensaje del mismo día a este lead — se omite', { leadId, taskId });
+    return;
+  }
+
+  // 7d. Si el cliente ya dijo que no (precio, presupuesto, "no gracias"), no se le ofrece el plano
+  //     otra vez (a Sandra le llegó "¿Pudo ver el brochure?" después de decir que busca algo de 20 millones).
+  if (lead.aiNoInterest || history.some((m) => m.direction === 'inbound' && m.senderType === 'lead' &&
+      detectsDeclineCue(`${m.content ?? ''} ${String(m.metadata?.transcription ?? '')}`))) {
+    await followUpsRepository.markCancelled(companyId, taskId);
+    logger.info('[FollowUps] El lead ya dijo que no — no se envía el mensaje del mismo día', { leadId, taskId });
     return;
   }
 

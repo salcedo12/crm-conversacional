@@ -85,13 +85,25 @@ export async function cancelLeadReminderNotification(noteId: string) {
   await notifee.cancelNotification(`lead-reminder-${noteId}`);
 }
 
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 export async function displayRemoteNotification(message: FirebaseMessagingTypes.RemoteMessage) {
+  const title = text(message.notification?.title) || text(message.data?.title);
+  const body = text(message.notification?.body) || text(message.data?.body);
+  // Un push sin título ni texto (mensajes silenciosos/de sistema de FCM) no se
+  // muestra: antes salía como "Meraki CRM · Tienes una novedad" sin decir nada.
+  if (!title && !body) {
+    console.log('[Push] Mensaje sin contenido visible, no se muestra', message.messageId, message.data?.type);
+    return;
+  }
   await ensureNotificationChannel();
-  const title = message.notification?.title ?? message.data?.title ?? 'Meraki CRM';
-  const body = message.notification?.body ?? message.data?.body ?? 'Tienes una novedad';
+  const leadId = text(message.data?.leadId);
   await notifee.displayNotification({
-    title: String(title),
-    body: String(body),
+    ...(leadId ? { id: `lead-${leadId}` } : {}),
+    title: title || 'Meraki CRM',
+    body: body || title,
     data: message.data,
     android: {
       channelId: MESSAGE_CHANNEL,

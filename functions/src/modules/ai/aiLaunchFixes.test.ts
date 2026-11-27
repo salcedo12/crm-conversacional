@@ -280,3 +280,77 @@ describe('ronda 17-nov', () => {
     expect(buildSameDayFollowUp('', [])).toMatch(/Melgar, Alvarado o Mariquita\?$/);
   });
 });
+
+describe('presupuesto muy por debajo (caso Sandra, 18-nov)', () => {
+  it('reconoce el no por precio y por presupuesto', async () => {
+    const m = await import('./aiOrchestrator.service');
+    const f = await import('./aiFicha.service');
+    for (const t of [
+      'Ha no están demasiados costosos los lotes muchas gracias',
+      'Si estoy buscando lotes de un precio inferior a 20 millones',
+      'Si señor como le digo estoy buscando lote inferior a 20 millones y me dicen que no tiene de wes presupuesto pues no podriq',
+      'Tengo un presupuesto máximo de 30 millones',
+    ]) {
+      expect(m.detectsDeclineCue(t)).toBe(true);
+      expect(f.detectsBudgetObjection(t)).toBe(true);
+    }
+    expect(m.inferNoInterestCategory(['Si estoy buscando lotes de un precio inferior a 20 millones'])).toBe('precio');
+    expect(m.isFarewellReply('Con mucho gusto, Sandra 😊 Si más adelante desea revisar otras alternativas en Alvarado o Mariquita, estaré atenta para orientarla.')).toBe(true);
+  });
+  it('no confunde bonos, cuotas, inicial ni financiación', async () => {
+    const f = await import('./aiFicha.service');
+    for (const t of [
+      '¿El bono de 20 millones aplica en Melgar?',
+      'Puedo pagar una cuota de 2 millones mensual',
+      'Tengo 50 millones de inicial y el resto a cuotas',
+      'Cuánto queda a 15 minutos de Ibagué',
+      'Precio del lote de 300 m2',
+      'Tenemos un presupuesto de 80 millones que nos puede ofrecer en algún proyecto?',
+    ]) expect(f.budgetBelowFloor(t)).toBe(false);
+  });
+});
+
+describe('contestadores automáticos (bucle con el bot de Celsia, 19-nov)', () => {
+  it('reconoce bots y no confunde clientes', async () => {
+    const m = await import('./aiOrchestrator.service');
+    for (const t of [
+      '¡Hola! 👋🏽 Soy LuzI.A. asistente virtual de Celsia⚡, gracias por contactarnos. Este canal está diseñado para mantenerte informado.',
+      'Thank you for contacting FJB SERVICES. Please, how can we help you? I am available to assist you in a few minutes.🤝',
+      'Gracias por comunicarte, Dios te bendiga 😇. ¿Cómo podemos ayudarte?',
+    ]) expect(m.isAutoResponder(t)).toBe(true);
+    for (const t of ['¡Hola! Quiero más información.', 'Muchas gracias', 'Gracias por la información', 'Ok gracias, lo reviso', 'No gracias']) {
+      expect(m.isAutoResponder(t)).toBe(false);
+    }
+  });
+});
+
+describe('revisión 23-nov', () => {
+  it('Arizona: el sector sale del inventario cuando el número se repite', async () => {
+    const q = await import('./quoteInventory');
+    const lots = [
+      { n: '42', sec: 'LOS ANGELES', s: 'DISPONIBLE' }, { n: '42', sec: 'SAN FRANCISCO', s: 'DISPONIBLE' },
+      { n: '42', sec: 'COLORADO', s: 'VENDIDO' }, { n: '63', sec: 'LOS ANGELES', s: 'GERENCIA' },
+      { n: '63', sec: 'SAN FRANCISCO', s: 'DISPONIBLE' }, { n: '7', sec: 'TEXAS', s: 'DISPONIBLE' },
+    ];
+    expect(q.pickSectorByNumber(lots, 'cañon-arizona', '63', [])).toEqual({ kind: 'ok', sector: 'SAN FRANCISCO' });
+    expect(q.pickSectorByNumber(lots, 'cañon-arizona', '42', [])).toEqual({ kind: 'ask', sectors: ['Los Ángeles', 'San Francisco'] });
+    expect(q.pickSectorByNumber(lots, 'cañon-arizona', '42', q.namedProjectSectors('cañon-arizona', ['el 42 de san francisco']))).toEqual({ kind: 'ok', sector: 'SAN FRANCISCO' });
+    expect(q.pickSectorByNumber(lots, 'cañon-arizona', '07', [])).toEqual({ kind: 'ok', sector: 'TEXAS' });
+    expect(q.pickSectorByNumber(lots, 'cañon-arizona', '500', [])).toEqual({ kind: 'none' });
+  });
+  it('precio sin cifra: se agrega la referencia', async () => {
+    const m = await import('./aiOrchestrator.service');
+    expect(m.needsPriceReference('precios por favor', '¿En cuál terreno y sector está interesado? 😊', [])).toBe(true);
+    expect(m.needsPriceReference('Cuanto los 300 metros', 'El valor exacto depende del terreno…', [])).toBe(true);
+    expect(m.needsPriceReference('Precio', 'Hay terrenos desde *$129.990.000*…', [])).toBe(false);
+    expect(m.needsPriceReference('Precio', 'Le envío el plano', ['Hay terrenos desde *$129.990.000*'])).toBe(false);
+    expect(m.needsPriceReference('¿Cuánto tiempo hay desde Bogotá?', 'Unas 2 horas', [])).toBe(false);
+    expect(m.needsPriceReference('Hola, quiero conocer precios de los lotes. Ref. MI-USA-02', '¿Desde qué ciudad nos escribe?', [])).toBe(false);
+    expect(m.needsPriceReference('Precio de la aldea', 'En Sobre Montañas depende de la aldea', [])).toBe(false);
+    expect(m.priceReferenceLine({ advertisedPrice: 129990000, quoteBonusBase: 20000000, quoteBonusMax: 50000000 })).toMatch(/\$129\.990\.000.*20 millones a 50 millones/);
+  });
+  it('"súper elevadísimos" es un no por precio', async () => {
+    const m = await import('./aiOrchestrator.service');
+    expect(m.detectsDeclineCue('No pues no te pregunto precios porque supongo que son súper elevadísimos')).toBe(true);
+  });
+});

@@ -76,6 +76,17 @@ export interface Lead {
   aiDisabledAt?:    Timestamp;
   /** Estado del SLA de 24h tras apagar la IA. */
   aiTakeoverSlaStatus?: 'pending' | 'compliant' | 'overdue';
+  /** "Momento de entrar": el cliente que atiende la IA ya necesita al asesor. */
+  advisorHandoff?: {
+    status:       'pending' | 'attended' | 'expired' | 'declined';
+    reason:       string;
+    label:        string;
+    at:           Timestamp;
+    advisorId?:   string;
+    escalatedAt?: Timestamp;
+    attendedAt?:  Timestamp;
+    attendedMinutes?: number;
+  };
   lastMessageText?: string;
   lastMessageAt?:   Timestamp;
   /** Primer mensaje humano enviado por un asesor. Bloquea la reasignacion automatica por falta de contacto. */

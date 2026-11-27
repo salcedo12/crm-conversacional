@@ -2,6 +2,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { db } from '../lib/admin';
 import { logger } from '../utils/logger';
 import { checkPreCitaSla, checkPostCitaSla, checkManualTakeoverSla } from '../modules/appointments/appointmentSla.service';
+import { checkAdvisorHandoffSla } from '../modules/ai/advisorHandoff.service';
 
 /**
  * Scheduled Function que se ejecuta cada 5 minutos para auditar los SLAs:
@@ -40,6 +41,13 @@ export const processAppointmentSla = onSchedule(
           logger.error('[ProcessAppointmentSLA] Error en checkManualTakeoverSla', { companyId, error: err.message });
           return 0;
         });
+
+        // 4. "Momento de entrar" sin atender en 30 min hábiles: aviso al asesor y a los administradores
+        const handoffsEscalados = await checkAdvisorHandoffSla(companyId).catch((err) => {
+          logger.error('[ProcessAppointmentSLA] Error en checkAdvisorHandoffSla', { companyId, error: err.message });
+          return 0;
+        });
+        if (handoffsEscalados > 0) logger.info('[ProcessAppointmentSLA] Momentos de entrar escalados', { companyId, handoffsEscalados });
 
         if (reasignadas > 0 || bloqueados > 0 || bloqueadosTakeover > 0) {
           logger.info('[ProcessAppointmentSLA] Auditoría completada con novedades', {
