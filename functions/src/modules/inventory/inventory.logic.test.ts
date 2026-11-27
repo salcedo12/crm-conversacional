@@ -3,6 +3,8 @@ import {
   availableLotsFromSummary,
   canRelease,
   checkReservable,
+  findLotByNumber,
+  lotLegalData,
   parseArea,
   releaseFields,
   reservationFields,
@@ -88,4 +90,24 @@ test('toDealLot copia los datos del lote al negocio', () => {
     corner: false,
     reservedUntil: '2026-10-28T15:00:00.000Z',
   });
+});
+
+test('findLotByNumber ignora tildes y ceros, y no adivina si hay dos', () => {
+  const lots = [
+    { proyecto: 'llano-grande', sector: 'VALLE DE ABURRÁ', numeroTerreno: '26', matricula: '350-311206' },
+    { proyecto: 'llano-grande', sector: 'SAN ANTONIO', numeroTerreno: '026' },
+    { proyecto: 'laguna-mar', sector: 'MAR SANTORINI', numeroTerreno: '7' },
+    { proyecto: 'laguna-mar', sector: 'MAR SANTORINI', numeroTerreno: '07B' },
+  ];
+  expect(findLotByNumber(lots, 'VALLE DE ABURRA', '026')?.matricula).toBe('350-311206');
+  expect(findLotByNumber(lots, 'MAR SANTORINI', '7B')).toBe(lots[3]);
+  expect(findLotByNumber(lots, 'MAR SANTORINI', '007')).toBe(lots[2]);
+  expect(findLotByNumber([...lots, { ...lots[2] }], 'MAR SANTORINI', '7')).toBeUndefined();
+});
+
+test('lotLegalData usa lo del lote y completa con el predio matriz', () => {
+  const matriz = { matricula: '350-164298', fichaCatastral: '730' };
+  expect(lotLegalData({ proyecto: 'x', matricula: ' 350-322882 ' }, matriz)).toEqual({ matricula: '350-322882', fichaCatastral: '730' });
+  expect(lotLegalData(undefined, matriz)).toEqual(matriz);
+  expect(lotLegalData(undefined, undefined)).toEqual({ matricula: '', fichaCatastral: '' });
 });

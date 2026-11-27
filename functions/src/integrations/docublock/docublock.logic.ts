@@ -1,4 +1,4 @@
-import type { ClientProfile, SignatureStatus } from '../../modules/deals/deals.types';
+import type { ClientProfile, DealSignatureSigner, SignatureStatus } from '../../modules/deals/deals.types';
 
 /**
  * Reglas puras de la firma con DocuBlock (sin red), para poder probarlas.
@@ -29,6 +29,8 @@ export interface EndorsementInput {
   typeSign:           string;
   iteration:          number;
   kindPerson:         string;
+  businessName?:      string;
+  identificationRepLegal?: string;
 }
 
 /** Usuario de DocuBlock (administrativos de Meraki) tal como llega de /api/users/get-all. */
@@ -107,6 +109,9 @@ export function buyerEndorsement(
   client: ClientProfile,
   opts: { typeSign: string; iteration: number; principal: boolean; requirePhoto: boolean },
 ): EndorsementInput {
+  const isJuridica = client.personKind === 'juridica';
+  const businessName = clean(client.businessName || client.firstNames);
+  const identificationRepLegal = clean(client.identificationRepLegal);
   return {
     firstName: clean(client.firstNames),
     lastName: clean(client.lastNames),
@@ -122,7 +127,9 @@ export function buyerEndorsement(
     principalSigner: opts.principal,
     typeSign: opts.typeSign,
     iteration: opts.iteration,
-    kindPerson: client.personKind === 'juridica' ? 'Persona Juridica' : 'Persona Natural',
+    kindPerson: isJuridica ? 'Persona Juridica' : 'Persona Natural',
+    ...(isJuridica && businessName ? { businessName } : {}),
+    ...(isJuridica && identificationRepLegal ? { identificationRepLegal } : {}),
   };
 }
 
@@ -173,7 +180,11 @@ export function userEndorsement(user: DocuBlockUser, opts: { typeSign: string; i
 /** Qué le falta a un firmante para que DocuBlock lo acepte (se avisa antes de enviar). */
 export function missingSignerData(signer: EndorsementInput): string[] {
   const missing: string[] = [];
-  if (!signer.firstName || !signer.lastName) missing.push('nombre completo');
+  if (signer.kindPerson === 'Persona Juridica') {
+    if (!signer.firstName && !signer.businessName) missing.push('razón social');
+  } else if (!signer.firstName || !signer.lastName) {
+    missing.push('nombre completo');
+  }
   if (!signer.identification) missing.push('número de documento');
   if (!signer.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(signer.email)) missing.push('correo');
   if (!signer.cellphone) missing.push('celular');
@@ -230,6 +241,26 @@ export function documentProgress(doc: DocuBlockDocument, now = new Date()): Docu
   else status = 'en_firma';
 
   return { status, signers, fileUrl: version?.path ?? version?._doc?.path ?? doc.path ?? null, expiresAt };
+}
+
+/**
+ * Empareja el avance reportado por DocuBlock (`documentProgress().signers`) con los firmantes
+ * guardados en el negocio, conservando `docublockSignerId` para poder reenviar invitaciones.
+ */
+export function mergeSignerProgress(
+  signers: DealSignatureSigner[],
+  progressSigners: SignerProgress[],
+): DealSignatureSigner[] {
+  if (!progressSigners.length) return signers;
+  return signers.map((s) => {
+    // DocuBlock conserva el correo que ya tenía la persona (si estaba registrada por su cédula),
+    // así que se empareja por tipo de firmante (único en el documento, salvo "Avalador"), luego por correo o nombre.
+    const sameType = progressSigners.filter((p) => placeKey(p.typeSign) === placeKey(s.typeSign));
+    const match = (sameType.length === 1 ? sameType[0] : undefined)
+      ?? progressSigners.find((p) => p.email && p.email.toLowerCase() === s.email.toLowerCase())
+      ?? sameType.find((p) => placeKey(p.name) === placeKey(s.name));
+    return match ? { ...s, signed: match.signed, docublockSignerId: match.endorsementId || s.docublockSignerId } : s;
+  });
 }
 
 // ─── Ciudades y países: deben ir escritos EXACTAMENTE como en DocuBlock ───────

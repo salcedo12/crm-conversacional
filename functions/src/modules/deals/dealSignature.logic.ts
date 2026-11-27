@@ -34,3 +34,50 @@ export function signatureDealStatus(deal: Pick<Deal, 'documents' | 'status'>): D
   if (active(preventa?.signatureStatus) || active(promesa?.signatureStatus)) return 'preventa_en_firma';
   return 'plan_listo';
 }
+
+export interface SignatureStopActivityInput {
+  status:               'anulado' | 'rechazado' | 'vencido';
+  documentLabel:        string;
+  version?:             number;
+  source:               'docublock' | 'crm';
+  signerEmail?:         string;
+  reason?:              string;
+  hasPendingOthers:     boolean;
+  lotReturnedToReserve: boolean;
+}
+
+/**
+ * Redacta título y detalle comprensibles para el historial del negocio cuando una firma
+ * se anula, se rechaza o vence (sin exponer tecnicismos como nombres internos de webhook).
+ */
+export function formatSignatureStopActivity(input: SignatureStopActivityInput): { title: string; lines: string[] } {
+  const versionPrefix = input.version ? `Versión ${input.version} · ` : '';
+
+  let title: string;
+  let detailLine: string;
+  if (input.status === 'anulado') {
+    if (input.source === 'crm') {
+      title = `${input.documentLabel}: documento anulado en el CRM`;
+      detailLine = `${versionPrefix}Motivo: ${input.reason?.trim() || 'Anulado manualmente por administración'}`;
+    } else {
+      title = `${input.documentLabel}: documento anulado en DocuBlock`;
+      detailLine = `${versionPrefix}El proceso de firma fue cancelado directamente en DocuBlock`;
+    }
+  } else if (input.status === 'rechazado') {
+    title = `${input.documentLabel}: firma rechazada`;
+    detailLine = `${versionPrefix}${input.signerEmail
+      ? `${input.signerEmail} rechazó firmar el documento en DocuBlock`
+      : 'Un firmante rechazó el documento en DocuBlock'}`;
+  } else {
+    title = `${input.documentLabel}: enlace de firma vencido`;
+    detailLine = `${versionPrefix}El plazo para firmar venció sin completarse en DocuBlock`;
+  }
+
+  const nextStepLine = input.lotReturnedToReserve
+    ? 'Sin firmas activas · El lote volvió a reserva (NEGOCIACIÓN) y ya puedes enviar una nueva versión'
+    : input.hasPendingOthers
+      ? 'Otros documentos siguen pendientes de firma · El lote continúa en TRÁMITE'
+      : 'Ya puedes enviar una nueva versión a firma si lo necesitas';
+
+  return { title, lines: [detailLine, nextStepLine] };
+}

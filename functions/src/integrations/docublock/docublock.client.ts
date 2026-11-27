@@ -45,13 +45,23 @@ export interface DocuBlockTemplate {
 export interface DocuBlockDirectory { _id: string; name: string }
 
 export async function listTemplates(): Promise<DocuBlockTemplate[]> {
-  const res = await call<{ templates?: DocuBlockTemplate[] }>('POST', '/api/templates/get-all');
-  return res.templates ?? [];
+  const list = await fetchAllPages<DocuBlockTemplate>(
+    '/api/templates/get-all',
+    (res) => (Array.isArray(res) ? res : (res?.templates ?? res?.data ?? [])) as DocuBlockTemplate[],
+    50,
+    { limit: 50 },
+  );
+  return [...new Map(list.filter((t) => t?._id).map((t) => [t._id, t])).values()];
 }
 
 export async function listDirectories(): Promise<DocuBlockDirectory[]> {
-  const res = await call<{ directories?: DocuBlockDirectory[] }>('POST', '/api/directories/get-all');
-  return res.directories ?? [];
+  const list = await fetchAllPages<DocuBlockDirectory>(
+    '/api/directories/get-all',
+    (res) => (Array.isArray(res) ? res : (res?.directories ?? res?.data ?? [])) as DocuBlockDirectory[],
+    50,
+    { limit: 50 },
+  );
+  return [...new Map(list.filter((d) => d?._id).map((d) => [d._id, d])).values()];
 }
 
 /** Usuarios, de a 10 por página: la página va en el cuerpo ({ page }); `?page=` se ignora. */
@@ -77,7 +87,7 @@ export interface CreatePdfDocumentInput {
   user?:            string;
 }
 
-export async function createPdfDocument(input: CreatePdfDocumentInput): Promise<{ id: string }> {
+export async function createPdfDocument(input: CreatePdfDocumentInput): Promise<{ id: string; document?: DocuBlockDocument }> {
   const { user, ...rest } = input;
   const res = await call<unknown>('POST', '/api/documents/create-pdf-base64', {
     ...rest,
@@ -88,15 +98,18 @@ export async function createPdfDocument(input: CreatePdfDocumentInput): Promise<
   });
   // En producción responde una lista con el documento creado ([{ _id, … }]).
   const first = (Array.isArray(res) ? res[0] : res) as Record<string, unknown> | undefined;
-  const doc = (first?.document ?? first?.data ?? first) as { _id?: string; id?: string } | undefined;
+  const doc = (first?.document ?? first?.data ?? first) as (DocuBlockDocument & { id?: string }) | undefined;
   let id = doc?._id ?? doc?.id;
+  let createdDoc = doc && Array.isArray(doc.endorsement) ? doc : undefined;
   if (!id) {
     // Se creó pero la respuesta vino en otra forma: se busca por los datos del CRM para no duplicarlo.
     logger.error('[DocuBlock] Respuesta sin id de documento', { shape: Array.isArray(res) ? 'array' : typeof res, keys: first ? Object.keys(first) : [] });
-    id = (await findDocumentByRelatedInfo(input.relatedInfo))?._id;
+    const found = await findDocumentByRelatedInfo(input.relatedInfo);
+    id = found?._id;
+    if (found && Array.isArray(found.endorsement)) createdDoc = found;
   }
   if (!id) throw new DocuBlockError('DocuBlock no devolvió el id del documento.', 0);
-  return { id: String(id) };
+  return { id: String(id), ...(createdDoc ? { document: createdDoc } : {}) };
 }
 
 /** Documento creado hace poco con estos datos del CRM (relatedInfo), en las primeras páginas. */
@@ -127,15 +140,20 @@ export async function resendEndorsement(idDocument: string, idSigner: string): P
 const PLACES_TTL_MS = 6 * 60 * 60 * 1000;
 let placesCache: { at: number; cities: DocuBlockCity[]; countries: DocuBlockCountry[] } | null = null;
 
-async function fetchAllPages<T>(path: string, pickList: (res: Record<string, unknown>) => T[], maxPages = 300): Promise<T[]> {
-  const first = await call<Record<string, unknown>>('POST', path, { page: 1 });
+async function fetchAllPages<T>(
+  path: string,
+  pickList: (res: Record<string, unknown>) => T[],
+  maxPages = 300,
+  extraBody: Record<string, unknown> = {},
+): Promise<T[]> {
+  const first = await call<Record<string, unknown>>('POST', path, { ...extraBody, page: 1 });
   const items = [...pickList(first)];
   const rawTotal = Number(first?.totalPages ?? 1) || 1;
   if (rawTotal > maxPages) logger.warn('[DocuBlock] Paginación truncada', { path, rawTotal, maxPages });
   const totalPages = Math.min(rawTotal, maxPages);
   if (totalPages > 1) {
     const rest = await Promise.all(
-      Array.from({ length: totalPages - 1 }, (_, i) => call<Record<string, unknown>>('POST', path, { page: i + 2 })),
+      Array.from({ length: totalPages - 1 }, (_, i) => call<Record<string, unknown>>('POST', path, { ...extraBody, page: i + 2 })),
     );
     for (const r of rest) items.push(...pickList(r));
   }

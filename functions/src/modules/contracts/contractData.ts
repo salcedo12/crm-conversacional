@@ -4,6 +4,7 @@ import { formatoPesos, pesosEnLetras } from '../deals/numeroALetras';
 import { computeEarnestMoney, groupInstallments, summarizePlan, type InstallmentGroup } from '../deals/paymentPlan';
 import type { ProjectLegalProfile, SellerEntity } from '../deals/legalProfiles';
 import type { ClientProfile, DealLot, PaymentPlan } from '../deals/deals.types';
+import type { LotLegalData } from '../inventory/inventory.logic';
 
 /**
  * Datos con los que se llenan las plantillas Word (functions/templates/*.docx).
@@ -39,6 +40,22 @@ export interface BuyerFields {
   ciudadResidencia:     string;
 }
 
+/** Indicativos de dos cifras; +1 y +7 tienen una y los demás tres (UIT E.164). */
+const TWO_DIGIT_CODES = /^(2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58])/;
+
+/**
+ * "+573054499548" → "+57 3054499548": con indicativo en todos los contratos, para saber de qué
+ * país es. El espacio deja que una celda angosta parta ahí y no a mitad del número.
+ */
+export function contractMobile(mobile: string): string {
+  const raw = mobile.trim();
+  const digits = raw.replace(/\D/g, '');
+  // Solo el simulador trae celulares sin "+": 3xx xxx xxxx es colombiano; otro no se adivina.
+  if (!raw.startsWith('+')) return /^3\d{9}$/.test(digits) ? `+57 ${digits}` : raw;
+  const length = /^[17]/.test(digits) ? 1 : TWO_DIGIT_CODES.test(digits) ? 2 : 3;
+  return `+${digits.slice(0, length)} ${digits.slice(length)}`;
+}
+
 export function buyerFields(c: ClientProfile): BuyerFields {
   const ciudadExpedicion = c.expeditionCity.toUpperCase();
   return {
@@ -51,8 +68,8 @@ export function buyerFields(c: ClientProfile): BuyerFields {
     ciudadExpedicion,
     fechaExpedicion: formatDMY(c.expeditionDate),
     estadoCivil: c.maritalStatus ? MARITAL[c.maritalStatus] : 'NO APLICA',
-    celular: c.mobile.replace(/^\+57/, ''),
-    celularInternacional: c.mobile,
+    celular: contractMobile(c.mobile),
+    celularInternacional: contractMobile(c.mobile),
     correo: c.email,
     direccion: c.address,
     ciudadResidencia: c.residenceCity,
@@ -73,11 +90,18 @@ export interface ContractInputs {
   profile:      ProjectLegalProfile;
   seller:       SellerEntity;
   advisorName:  string;
+  /** Matrícula y ficha del lote en la disponibilidad; sin ellas, las del predio matriz. */
+  lotLegal?:    LotLegalData;
   /** Fecha y hora de emisión en Colombia. */
   issuedAt:     { date: string; time: string };   // 'YYYY-MM-DD', 'hh:mm:ss AM'
 }
 
 export type ContractData = Record<string, unknown>;
+
+/** Campos de la plantilla con los datos registrales del lote. */
+export function lotLegalFields(legal: LotLegalData | undefined): ContractData {
+  return { 'lote.matricula': legal?.matricula ?? '', 'lote.fichaCatastral': legal?.fichaCatastral ?? '' };
+}
 
 export function buildContractData(input: ContractInputs): ContractData {
   const { buyers, lot, plan, profile, seller } = input;
@@ -143,6 +167,7 @@ export function buildContractData(input: ContractInputs): ContractData {
     'lote.sector': lot.sector,
     'lote.area': `${lot.areaM2.toLocaleString('es-CO', { maximumFractionDigits: 2 })} m2`,
     'lote.codigo': lot.lotCode,
+    ...lotLegalFields(input.lotLegal ?? profile.registry),
     'lote.esquinero': lot.corner ? 'SI' : 'NO',
     'lote.condicion': lot.corner ? 'Esquinero' : 'Medianero',
 
@@ -209,7 +234,9 @@ export function buildContractData(input: ContractInputs): ContractData {
  * exactamente los mismos datos que la preventa.
  */
 export function dataHash(data: ContractData): string {
-  const stable = Object.fromEntries(Object.entries(data).filter(([k]) => !k.startsWith('fecha.')));
+  // Las fechas cambian, y la matrícula se puede actualizar entre la preventa y la promesa.
+  const stable = Object.fromEntries(Object.entries(data).filter(([k]) =>
+    !k.startsWith('fecha.') && k !== 'lote.matricula' && k !== 'lote.fichaCatastral'));
   return createHash('sha256').update(JSON.stringify(stable)).digest('hex');
 }
 

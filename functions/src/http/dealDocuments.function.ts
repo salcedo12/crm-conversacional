@@ -6,7 +6,8 @@ import { logger } from '../utils/logger';
 import { requireAuth, requireRole, assertCompany, ADMIN_ROLES, WRITE_ROLES, type AuthContext } from '../lib/authContext';
 import { clientsCol, loadDeal, parseInput, userDisplayName } from '../modules/deals/dealAccess';
 import { getProjectLegalProfile, SELLERS } from '../modules/deals/legalProfiles';
-import { bogotaNow, buildContractData, dataHash, type ContractData } from '../modules/contracts/contractData';
+import { bogotaNow, buildContractData, dataHash, lotLegalFields, type ContractData } from '../modules/contracts/contractData';
+import { getLotLegalData } from '../modules/inventory/lotLegal.service';
 import { fechaCorta, fechaEnLetras, formatDMY } from '../modules/deals/civilDate';
 import { formatoPesos, pesosEnLetras } from '../modules/deals/numeroALetras';
 import { renderContract } from '../modules/contracts/contractRenderer';
@@ -30,6 +31,7 @@ const GenerateSchema = z.object({
   companyId: z.string().min(1),
   dealId:    z.string().min(1),
   kind:      z.enum(['preventa', 'promesa']),
+  withPdf:   z.boolean().optional().default(false),
 });
 
 function basePath(companyId: string, dealId: string) {
@@ -91,8 +93,8 @@ export async function generateDocument(
   ctx: AuthContext,
   ref: DocumentReference,
   deal: Deal,
-  data: { companyId: string; kind: DealDocumentKind },
-): Promise<DealDocument> {
+  data: { companyId: string; kind: DealDocumentKind; withPdf?: boolean },
+): Promise<DealDocument & { generatedPdf?: Buffer }> {
   if (!deal.lot || !deal.plan) throw new HttpsError('failed-precondition', 'El negocio no tiene lote y plan.');
   const profile = getProjectLegalProfile(deal.lot.projectId);
   if (!profile) throw new HttpsError('failed-precondition', `No hay ficha legal para el proyecto ${deal.lot.projectId}.`);
@@ -122,7 +124,8 @@ export async function generateDocument(
     const preventa = latestCurrentDocument(deal, 'preventa');
     if (!preventa) throw new HttpsError('failed-precondition', 'Primero genera la preventa vigente de este lote: la promesa sale de sus mismos datos.');
     const [json] = await bucket.file(preventa.dataStoragePath).download();
-    contractData = withIssueDate(JSON.parse(json.toString('utf8')) as ContractData, issuedAt);
+    // Matrícula y ficha vigentes en la disponibilidad; la preventa no las lleva.
+    contractData = { ...withIssueDate(JSON.parse(json.toString('utf8')) as ContractData, issuedAt), ...lotLegalFields(await getLotLegalData(deal.lot)) };
   }
 
   let docx: Buffer;
@@ -137,14 +140,6 @@ export async function generateDocument(
   const docxStoragePath = `${basePath(data.companyId, deal.id)}/${data.kind}-v${version}.docx`;
   const dataStoragePath = `${basePath(data.companyId, deal.id)}/${data.kind}-v${version}.json`;
   const pdfStoragePath = docxStoragePath.replace(/\.docx$/, '.pdf');
-
-  // Elimina cualquier PDF previo de esta versión en Storage para evitar servir archivos obsoletos en caché
-  await bucket.file(pdfStoragePath).delete({ ignoreNotFound: true }).catch(() => {});
-
-  await Promise.all([
-    bucket.file(docxStoragePath).save(docx, { contentType: DOCX_MIME, resumable: false }),
-    bucket.file(dataStoragePath).save(JSON.stringify(contractData), { contentType: 'application/json', resumable: false }),
-  ]);
 
   const doc: DealDocument = {
     kind: data.kind,
@@ -174,33 +169,68 @@ export async function generateDocument(
     lines: genLines,
     createdAt: now,
   }));
-  await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
-    companyId: data.companyId,
-    leadId: deal.leadId,
-    dealId: deal.id,
-    actorId: ctx.uid,
-    actorName: actor.name,
-    event: 'document_generated',
-    title: genTitle,
-    lines: genLines,
-    createdAt: now,
-  });
 
-  logger.info('[DealDocuments] Documento generado', { dealId: deal.id, kind: data.kind, version });
+  // Convierte a PDF en paralelo usando el .docx ya en memoria cuando el cliente pide vista previa inmediata.
+  const pdfTask: Promise<Buffer | undefined> = data.withPdf
+    ? (async () => {
+        try {
+          const pdf = await convertToPdf(docx, fileName(deal, data.kind, version));
+          await bucket.file(pdfStoragePath).save(pdf, { contentType: 'application/pdf', resumable: false });
+          return pdf;
+        } catch (err) {
+          logger.warn('[DealDocuments] Pre-conversión PDF falló; se reintentará al abrir vista previa', {
+            dealId: deal.id,
+            kind: data.kind,
+            version,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await bucket.file(pdfStoragePath).delete({ ignoreNotFound: true }).catch(() => {});
+          return undefined;
+        }
+      })()
+    : bucket.file(pdfStoragePath).delete({ ignoreNotFound: true }).catch(() => {}).then(() => undefined);
+
+  const [, , , generatedPdf] = await Promise.all([
+    bucket.file(docxStoragePath).save(docx, { contentType: DOCX_MIME, resumable: false }),
+    bucket.file(dataStoragePath).save(JSON.stringify(contractData), { contentType: 'application/json', resumable: false }),
+    (async () => {
+      await batch.commit();
+      await syncDealActivityToLeadAndSmartHome({
+        companyId: data.companyId,
+        leadId: deal.leadId,
+        dealId: deal.id,
+        actorId: ctx.uid,
+        actorName: actor.name,
+        event: 'document_generated',
+        title: genTitle,
+        lines: genLines,
+        createdAt: now,
+      });
+    })(),
+    pdfTask,
+  ]);
+
+  logger.info('[DealDocuments] Documento generado', { dealId: deal.id, kind: data.kind, version, withPdf: Boolean(generatedPdf) });
   deal.documents = [...documents, doc];
-  return doc;
+  return generatedPdf ? { ...doc, generatedPdf } : doc;
 }
 
-export const generateDealDocument = onCall({ region: 'us-central1', timeoutSeconds: 60, memory: '512MiB' }, async (request) => {
+export const generateDealDocument = onCall({ region: 'us-central1', timeoutSeconds: 120, memory: '512MiB', secrets: ['DOCX_PDF_KEY'] }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
   const data = parseInput(GenerateSchema, request.data, 'generar el documento');
   assertCompany(ctx, data.companyId);
 
   const { ref, deal } = await loadDeal(ctx, data.companyId, data.dealId);
-  const doc = await generateDocument(ctx, ref, deal, data);
-  return { kind: doc.kind, version: doc.version, fileName: fileName(deal, doc.kind, doc.version), snapshotHash: doc.snapshotHash };
+  const { generatedPdf, ...doc } = await generateDocument(ctx, ref, deal, data);
+  const docxName = fileName(deal, doc.kind, doc.version);
+  return {
+    kind: doc.kind,
+    version: doc.version,
+    fileName: docxName,
+    snapshotHash: doc.snapshotHash,
+    ...(generatedPdf ? { pdfBase64: generatedPdf.toString('base64'), pdfFileName: docxName.replace(/\.docx$/, '.pdf') } : {}),
+  };
 });
 
 const DownloadSchema = z.object({
@@ -236,24 +266,22 @@ export async function documentPdf(deal: Deal, doc: DealDocument): Promise<Buffer
   const bucket = storage.bucket();
   const docxFile = bucket.file(doc.docxStoragePath);
   const pdfFile = bucket.file(doc.docxStoragePath.replace(/\.docx$/, '.pdf'));
-  const [cached] = await pdfFile.exists();
-  if (cached) {
-    try {
-      const [[pdfMeta], [docxMeta]] = await Promise.all([pdfFile.getMetadata(), docxFile.getMetadata()]);
-      const pdfTime = new Date(String(pdfMeta.updated || pdfMeta.timeCreated || 0)).getTime();
-      const docxTime = new Date(String(docxMeta.updated || docxMeta.timeCreated || 0)).getTime();
-      if (pdfTime >= docxTime) {
-        return (await pdfFile.download())[0];
-      }
-      logger.info('[DealDocuments] PDF en caché obsoleto respecto al docx; regenerando PDF...', {
-        dealId: deal.id,
-        version: doc.version,
-        pdfTime,
-        docxTime,
-      });
-    } catch (err) {
-      logger.warn('[DealDocuments] Error verificando frescura del PDF cacheado', { error: String(err) });
+  const [pdfMetaRes, docxMetaRes] = await Promise.all([
+    pdfFile.getMetadata().catch(() => null),
+    docxFile.getMetadata().catch(() => null),
+  ]);
+  if (pdfMetaRes && docxMetaRes) {
+    const pdfTime = new Date(String(pdfMetaRes[0].updated || pdfMetaRes[0].timeCreated || 0)).getTime();
+    const docxTime = new Date(String(docxMetaRes[0].updated || docxMetaRes[0].timeCreated || 0)).getTime();
+    if (pdfTime >= docxTime) {
+      return (await pdfFile.download())[0];
     }
+    logger.info('[DealDocuments] PDF en caché obsoleto respecto al docx; regenerando PDF...', {
+      dealId: deal.id,
+      version: doc.version,
+      pdfTime,
+      docxTime,
+    });
   }
   const [docx] = await docxFile.download();
   const pdf = await convertToPdf(docx, fileName(deal, doc.kind, doc.version));

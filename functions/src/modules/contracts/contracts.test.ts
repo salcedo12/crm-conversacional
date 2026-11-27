@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest';
 import PizZip from 'pizzip';
-import { buildContractData, bogotaNow, dataHash } from './contractData';
+import { buildContractData, bogotaNow, buyerFields, contractMobile, dataHash } from './contractData';
 import { docxText, renderContract } from './contractRenderer';
 import { getProjectLegalProfile, SELLERS } from '../deals/legalProfiles';
 import { buildSimpleRows } from '../deals/paymentPlan';
@@ -319,4 +319,43 @@ test('promesa de Sobre Montañas: participación en derecho de dominio, Finca N�
   expect(text).not.toContain('PEPITO');
   expect(text).not.toContain('Mar Santorini');
   expect(text).not.toContain('30,000 metros cuadrados');
+});
+
+test('promesa: matrícula y ficha del lote; sin datos propios, las del predio matriz', () => {
+  const textOf = (projectId: string, lotLegal?: { matricula: string; fichaCatastral: string }) => {
+    const profile = getProjectLegalProfile(projectId)!;
+    const d = buildContractData({
+      buyers: [buyer(1)], lot: { ...lot, projectId }, plan, profile, seller: SELLERS[profile.seller],
+      advisorName: 'Asesor Pruebas', issuedAt: { date: '2026-10-27', time: '09:15:00 AM' }, lotLegal,
+    });
+    return docxText(renderContract('promesa', d, profile.templateVariant));
+  };
+  const own = textOf('cañon-arizona', { matricula: '350-322882', fichaCatastral: '73026000300040012000' });
+  expect(own).toContain('Matricula Inmobiliaria No. 350-322882');
+  expect(own).toContain('73026000300040012000');
+  // 350-75661 es del predio NAPOLES (Sobre Montañas): nunca en Cañón.
+  expect(own).not.toContain('350-75661');
+  expect(textOf('cañon-arizona')).toContain('350-164298');
+  expect(textOf('llano-grande', { matricula: '350-311096', fichaCatastral: '00-02-0003-0005-000' })).toContain('350-311096');
+  expect(textOf('llano-grande')).toContain('350-281404');
+  expect(textOf('rio-claro')).toContain('362-28402 y ficha catastral N° 00-01-0005-0021-000 anterior y actual No 0001-0005-0021-000');
+  expect(textOf('laguna-mar')).toContain('366-1622');
+});
+
+test('la huella no cambia si se actualiza la matrícula entre preventa y promesa', () => {
+  const d = data('llano-grande');
+  expect(dataHash({ ...d, 'lote.matricula': '350-311020' })).toBe(dataHash(d));
+});
+
+test('el celular va con indicativo en preventa y promesa', () => {
+  expect(contractMobile('+573054499548')).toBe('+57 3054499548');
+  expect(contractMobile('3054499548')).toBe('+57 3054499548');
+  expect(contractMobile('+13139772852')).toBe('+1 3139772852');
+  expect(contractMobile('+34641357991')).toBe('+34 641357991');
+  expect(contractMobile('+525512345678')).toBe('+52 5512345678');
+  expect(contractMobile('+593991234567')).toBe('+593 991234567');
+  expect(contractMobile('+50761234567')).toBe('+507 61234567');
+  const f = buyerFields({ ...buyer(1), mobile: '+573054499548' });
+  expect(f.celular).toBe('+57 3054499548');
+  expect(f.celularInternacional).toBe(f.celular);
 });

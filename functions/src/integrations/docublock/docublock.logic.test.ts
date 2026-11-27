@@ -4,12 +4,13 @@ import {
   buyerEndorsement,
   documentProgress,
   localCellphone,
+  mergeSignerProgress,
   missingSignerData,
   userEndorsement,
   userRoleName,
   DOCUBLOCK_ORGANIZATION_ID,
 } from './docublock.logic';
-import { signatureDealStatus } from '../../modules/deals/dealSignature.logic';
+import { signatureDealStatus, formatSignatureStopActivity } from '../../modules/deals/dealSignature.logic';
 import { tramiteFields } from '../../modules/inventory/inventory.logic';
 import type { ClientProfile, DealDocument } from '../../modules/deals/deals.types';
 
@@ -118,4 +119,106 @@ test('país: DocuBlock lo pide como abreviatura ("CO")', async () => {
   expect(countryCode('españa', countries)).toBe('ES');
   expect(countryCode(undefined, countries)).toBe('CO');
   expect(countryCode('Narnia', countries)).toBe('CO');
+});
+
+test('persona jurídica: envía businessName e identificationRepLegal sin exigir apellidos', () => {
+  const empresa: ClientProfile = {
+    id: 'NIT-900123456-7',
+    companyId: 'co',
+    personKind: 'juridica',
+    firstNames: 'INVERSIONES ABC S.A.S',
+    lastNames: '',
+    identificationRepLegal: '1019234567',
+    residenceCity: 'Ibagué',
+    address: 'Cra 5 # 10-20',
+    identificationKind: 'NIT',
+    identificationNumber: '900123456-7',
+    expeditionCity: 'Ibagué',
+    expeditionDate: '2015-06-01',
+    mobile: '+573001112233',
+    email: 'gerencia@abc.com',
+    leadIds: [],
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  };
+  const e = buyerEndorsement(empresa, { typeSign: 'PROMITENTE COMPRADOR', iteration: 1, principal: true, requirePhoto: false });
+  expect(e).toMatchObject({
+    kindPerson: 'Persona Juridica',
+    businessName: 'INVERSIONES ABC S.A.S',
+    identificationRepLegal: '1019234567',
+    identificationKind: 'NIT',
+    identification: '900123456-7',
+  });
+  expect(missingSignerData(e)).toEqual([]);
+});
+
+test('mergeSignerProgress conserva docublockSignerId al crear o sincronizar', () => {
+  const merged = mergeSignerProgress(
+    [{ source: 'buyer', refId: 'c1', name: 'Ana María', email: 'ana@correo.com', typeSign: 'PROMITENTE COMPRADOR', iteration: 1, signed: false }],
+    [{ endorsementId: 'signer-abc', name: 'Ana María', email: 'otro@correo.com', typeSign: 'PROMITENTE COMPRADOR', order: 1, signed: false }],
+  );
+  expect(merged[0]).toMatchObject({ docublockSignerId: 'signer-abc', signed: false });
+});
+
+test('formatSignatureStopActivity: mensajes claros al anular, rechazar o vencer sin tecnicismos', () => {
+  expect(formatSignatureStopActivity({
+    status: 'anulado',
+    documentLabel: 'Preventa',
+    version: 1,
+    source: 'docublock',
+    hasPendingOthers: false,
+    lotReturnedToReserve: true,
+  })).toEqual({
+    title: 'Preventa: documento anulado en DocuBlock',
+    lines: [
+      'Versión 1 · El proceso de firma fue cancelado directamente en DocuBlock',
+      'Sin firmas activas · El lote volvió a reserva (NEGOCIACIÓN) y ya puedes enviar una nueva versión',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'anulado',
+    documentLabel: 'Promesa',
+    version: 2,
+    source: 'crm',
+    reason: 'Error en el correo del comprador',
+    hasPendingOthers: true,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Promesa: documento anulado en el CRM',
+    lines: [
+      'Versión 2 · Motivo: Error en el correo del comprador',
+      'Otros documentos siguen pendientes de firma · El lote continúa en TRÁMITE',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'rechazado',
+    documentLabel: 'Preventa',
+    version: 1,
+    source: 'docublock',
+    signerEmail: 'comprador@correo.com',
+    hasPendingOthers: false,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Preventa: firma rechazada',
+    lines: [
+      'Versión 1 · comprador@correo.com rechazó firmar el documento en DocuBlock',
+      'Ya puedes enviar una nueva versión a firma si lo necesitas',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'vencido',
+    documentLabel: 'Otrosí No. 1',
+    source: 'docublock',
+    hasPendingOthers: false,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Otrosí No. 1: enlace de firma vencido',
+    lines: [
+      'El plazo para firmar venció sin completarse en DocuBlock',
+      'Ya puedes enviar una nueva versión a firma si lo necesitas',
+    ],
+  });
 });

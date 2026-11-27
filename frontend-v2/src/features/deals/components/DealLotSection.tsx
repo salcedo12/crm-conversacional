@@ -146,7 +146,7 @@ export function DealLotSection({ companyId, deal, projectHint, isAdmin = false, 
         <DealLotPickerModal
           companyId={companyId}
           deal={deal}
-          projectHint={projectHint}
+          projectHint={projectHint || deal.projectId}
           onClose={() => setPicking(false)}
           onReserved={() => { setPicking(false); onChanged(); }}
         />

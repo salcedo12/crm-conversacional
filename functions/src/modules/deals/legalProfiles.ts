@@ -30,7 +30,7 @@ export const SELLERS: Record<SellerEntity['key'], SellerEntity> = {
     representation:
       'GRUPO CONSTRUCTOR MERAKI S.A.S ZOMAC con Nit. 901110049-0 entidad de derecho privado legalmente ' +
       'constituida como se acredita con el certificado de Existencia y representación legal expedido por la ' +
-      `Cámara de Comercio de Ibagué; y a su vez representada por ${LEGAL_REPRESENTATIVE}`,
+      `Cámara de Comercio de Bogotá; y a su vez representada por ${LEGAL_REPRESENTATIVE}`,
     bankAccount: '168770042765',
     bankAgreement: '1171362',
   },
@@ -43,7 +43,7 @@ export const SELLERS: Record<SellerEntity['key'], SellerEntity> = {
       'acredita con el certificado de Existencia y representación legal, domiciliada en la Ciudad de Ibagué-Tolima ' +
       'y expedido por la cámara de comercio de Ibagué, representada por GRUPO CONSTRUCTOR MERAKI S.A.S ZOMAC con ' +
       'Nit. 901110049-0 entidad de derecho privado legalmente constituida como se acredita con el certificado de ' +
-      'Existencia y representación legal expedido por la Cámara de Comercio de Ibagué; y a su vez representada por ' +
+      'Existencia y representación legal expedido por la Cámara de Comercio de Bogotá; y a su vez representada por ' +
       LEGAL_REPRESENTATIVE,
     bankAccount: '108900237588',
     bankAgreement: '1488121',
@@ -74,6 +74,8 @@ export interface ProjectLegalProfile {
   municipality:  string;
   location:      string;            // LOCALIZACIÓN
   earnestPercent: number;           // arras (% del precio)
+  /** Predio matriz de respaldo. Solo en los proyectos cuya promesa toma matrícula y ficha de la disponibilidad (Cañón y Llano Grande). */
+  registry?:      { matricula: string; fichaCatastral: string };
   /** Textos legales que jurídica aún no entregó; el negocio no puede generar contrato mientras falten. */
   missingTexts:  string[];
 }
@@ -89,6 +91,8 @@ const PROFILES: ProjectLegalProfile[] = [
     municipality: 'ALVARADO',
     location: 'VIA IBAGUÉ – ALVARADO TOLIMA',
     earnestPercent: 30,
+    // Certificado de tradición, turno 2025-350-6-25870.
+    registry: { matricula: '350-164298', fichaCatastral: '73026000300040012000' },
     missingTexts: [],
   },
   {
@@ -125,6 +129,8 @@ const PROFILES: ProjectLegalProfile[] = [
     municipality: 'ALVARADO',
     location: 'VIA IBAGUÉ – ALVARADO TOLIMA',
     earnestPercent: 30,
+    // Certificado de tradición, turno 2024-350-6-17935.
+    registry: { matricula: '350-281404', fichaCatastral: '00-02-0003-0005-000' },
     missingTexts: [],
   },
   {

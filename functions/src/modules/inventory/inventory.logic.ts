@@ -43,6 +43,14 @@ export interface InventoryLotDoc {
   fechaVencimiento?: string;
   crmDealId?:        string;
   crmCompanyId?:     string;
+  /** Datos registrales del lote (los edita administración en la disponibilidad). */
+  matricula?:        string;
+  fichaCatastral?:   string;
+}
+
+export interface LotLegalData {
+  matricula:      string;
+  fichaCatastral: string;
 }
 
 /** Entrada del mapa de proyectos_resumen. */
@@ -82,6 +90,24 @@ export function parseArea(value: unknown): number {
 
 export function lotNumber(lot: InventoryLotDoc): string {
   return String(lot.numeroTerreno ?? lot.lote ?? '');
+}
+
+const compact = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const lotKey = (value: unknown) => compact(value).replace(/^(LOTE|ALDEA)/, '').replace(/^0+(?=\d)/, '');
+
+/** Lote por sector y número ("MAR SANTORINI" "07B" = "7B"). Si hay más de uno, ninguno: no se adivina. */
+export function findLotByNumber(lots: InventoryLotDoc[], sector: string, number: string): InventoryLotDoc | undefined {
+  const matches = lots.filter((lot) => compact(lot.sector) === compact(sector) && lotKey(lotNumber(lot)) === lotKey(number));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Datos del lote; lo que no tenga propio sale del predio matriz del proyecto. */
+export function lotLegalData(lot: InventoryLotDoc | undefined, registry: LotLegalData | undefined): LotLegalData {
+  const own = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
+  return {
+    matricula: own(lot?.matricula) || registry?.matricula || '',
+    fichaCatastral: own(lot?.fichaCatastral) || registry?.fichaCatastral || '',
+  };
 }
 
 export type ReserveCheck = { ok: true } | { ok: false; reason: string };

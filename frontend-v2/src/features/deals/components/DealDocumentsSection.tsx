@@ -61,9 +61,10 @@ export function DealDocumentsSection({ companyId, deal, onChanged }: { companyId
   };
 
   const generate = (kind: DealDocumentKind) => run(`gen-${kind}`, async () => {
-    const res = await generateDealDocument(companyId, deal.id, kind);
+    const res = await generateDealDocument(companyId, deal.id, kind, true);
     onChanged();
-    await view(kind, res.version);
+    const pdf = res.pdf ?? await fetchDealDocumentPdf(companyId, deal.id, kind, res.version);
+    setPreview({ title: `${LABELS[kind]} · v${res.version}`, kind, version: res.version, pdf });
   });
 
   const handleDelete = (kind: DealDocumentKind, version: number) => {

@@ -15,6 +15,7 @@ import {
 import {
   buyerEndorsement,
   documentProgress,
+  mergeSignerProgress,
   isMerakiUser,
   placeKey,
   matchCity,
@@ -37,7 +38,7 @@ import { clientsCol, dealsCol, userDisplayName } from './dealAccess';
 import { leadRef, writeDealActivity } from './dealAudit';
 import { randomUUID } from 'crypto';
 import { isCurrentDocument, latestCurrentDocument, lotLabel, lotSnapshot } from './dealDocumentLot';
-import { signatureDealStatus, isPendingSignature, signatureDocOf } from './dealSignature.logic';
+import { formatSignatureStopActivity, signatureDealStatus, isPendingSignature, signatureDocOf } from './dealSignature.logic';
 import type { ClientProfile, Deal, DealDocument, DealDocumentKind, DealSignature, DealSignatureSigner, ExtraSignatureDocument } from './deals.types';
 
 /**
@@ -299,7 +300,7 @@ export async function sendToSignature(opts: {
       if (doc.docublockDocumentId && isPendingSignature(doc.signatureStatus)) continue;
       if (doc.signatureStatus === 'firmado') continue;
       const pdf = await opts.pdfOf(doc);
-      const { id } = await createPdfDocument({
+      const created = await createPdfDocument({
         name: docublockName(deal, plan.kind, buyerProfiles),
         filename: opts.fileNameOf(doc).replace(/\.docx$/, '.pdf'),
         baseFile: pdf.toString('base64'),
@@ -309,6 +310,8 @@ export async function sendToSignature(opts: {
         relatedInfo: { crmCompanyId: input.companyId, crmDealId: deal.id, documento: plan.kind, version: String(doc.version), lote: `${deal.lot.sector} ${deal.lot.lotNumber}` },
         ...(responsible ? { user: responsible._id } : {}),
       });
+      const initialProgress = created.document ? documentProgress(created.document) : null;
+      const signers = initialProgress ? mergeSignerProgress(plan.signers, initialProgress.signers) : plan.signers;
       const signature: DealSignature = {
         templateId: plan.template._id,
         templateName: plan.template.name.trim(),
@@ -316,16 +319,17 @@ export async function sendToSignature(opts: {
         directoryName: plan.directory.name.trim(),
         ...(responsible ? { responsibleId: responsible._id, responsibleName: userFullName(responsible) } : {}),
         requirePhoto: input.requirePhoto,
-        signers: plan.signers,
+        signers,
         sentBy: actor.uid,
+        ...(initialProgress?.expiresAt ? { expiresAt: initialProgress.expiresAt } : {}),
         previousDocumentIds: [...(doc.signature?.previousDocumentIds ?? []), ...(doc.docublockDocumentId ? [doc.docublockDocumentId] : [])],
         lastError: null,
       };
-      doc = { ...doc, docublockDocumentId: id, signatureStatus: 'en_firma', sentAt: Timestamp.now(), signature };
+      doc = { ...doc, docublockDocumentId: created.id, signatureStatus: 'en_firma', sentAt: Timestamp.now(), signature };
       deal.documents = (deal.documents ?? []).map((d) => (d.kind === doc.kind && d.version === doc.version ? doc : d));
       await saveSignatureState(ref, deal);
       sent.push(plan.kind);
-      logger.info('[DealSignature] Enviado a DocuBlock', { dealId: deal.id, kind: plan.kind, version: doc.version, docublockId: id });
+      logger.info('[DealSignature] Enviado a DocuBlock', { dealId: deal.id, kind: plan.kind, version: doc.version, docublockId: created.id });
     }
   } catch (err) {
     // Si no alcanzó a salir ningún contrato a DocuBlock, restauramos el estado previo del lote.
@@ -394,6 +398,7 @@ export async function sendExtraToSignature(opts: {
   const pdfStoragePath = `companies/${input.companyId}/deals/${deal.id}/extra-signatures/${id}.pdf`;
 
   let docublockId: string;
+  let initialProgress: ReturnType<typeof documentProgress> | null = null;
   try {
     const res = await createPdfDocument({
       name: docName,
@@ -406,6 +411,7 @@ export async function sendExtraToSignature(opts: {
       ...(responsible ? { user: responsible._id } : {}),
     });
     docublockId = res.id;
+    if (res.document) initialProgress = documentProgress(res.document);
   } catch (err) {
     if (err instanceof DocuBlockError) {
       throw new HttpsError('unavailable', `DocuBlock rechazó el envío: ${err.message}`);
@@ -415,6 +421,7 @@ export async function sendExtraToSignature(opts: {
 
   await storage.bucket().file(pdfStoragePath).save(input.pdfBuffer, { contentType: 'application/pdf', resumable: false });
 
+  const extraSigners = initialProgress ? mergeSignerProgress(built.signers, initialProgress.signers) : built.signers;
   const extra: ExtraSignatureDocument = {
     id,
     name: input.name.trim(),
@@ -432,8 +439,9 @@ export async function sendExtraToSignature(opts: {
       directoryName: directory.name.trim(),
       ...(responsible ? { responsibleId: responsible._id, responsibleName: userFullName(responsible) } : {}),
       requirePhoto: input.requirePhoto,
-      signers: built.signers,
+      signers: extraSigners,
       sentBy: actor.uid,
+      ...(initialProgress?.expiresAt ? { expiresAt: initialProgress.expiresAt } : {}),
       previousDocumentIds: [],
       lastError: null,
     },
@@ -451,7 +459,10 @@ export async function sendExtraToSignature(opts: {
 }
 
 /** Guarda documentos, estado del negocio y la marca de "en firma". */
-async function saveSignatureState(ref: DocumentReference, deal: Deal): Promise<Deal['status']> {
+async function saveSignatureState(
+  ref: DocumentReference,
+  deal: Deal,
+): Promise<{ status: Deal['status']; pending: boolean; lotReturnedToReserve: boolean }> {
   const prevStatus = deal.status;
   const status = signatureDealStatus(deal);
   const pendingDocs = (deal.documents ?? []).some((d) => d.docublockDocumentId && isPendingSignature(d.signatureStatus));
@@ -497,6 +508,7 @@ async function saveSignatureState(ref: DocumentReference, deal: Deal): Promise<D
   }
   // Si ya no queda ninguna firma pendiente ni contrato firmado, el lote vuelve de TRAMITE a reserva (NEGOCIACION 24 h).
   const hadActiveSigning = prevStatus === 'preventa_en_firma' || prevStatus === 'promesa_en_firma';
+  let lotReturnedToReserve = false;
   if (hadActiveSigning && status === 'plan_listo' && !pending && deal.lot?.inventoryLotId) {
     try {
       const restored = await reserveLot(
@@ -506,6 +518,7 @@ async function saveSignatureState(ref: DocumentReference, deal: Deal): Promise<D
       );
       deal.lot = restored;
       await ref.update({ 'lot.reservedUntil': restored.reservedUntil ?? '', updatedAt: Timestamp.now() });
+      lotReturnedToReserve = true;
     } catch (err) {
       logger.warn('[DealSignature] No se pudo devolver el lote a NEGOCIACION al detenerse la firma', {
         dealId: deal.id,
@@ -535,7 +548,7 @@ async function saveSignatureState(ref: DocumentReference, deal: Deal): Promise<D
     }
   }
 
-  return status;
+  return { status, pending, lotReturnedToReserve };
 }
 
 async function syncDocuBlockItem(
@@ -553,16 +566,7 @@ async function syncDocuBlockItem(
   if (!item.docublockDocumentId || !isPendingSignature(item.signatureStatus)) return false;
   try {
     const progress = documentProgress(await getDocument(item.docublockDocumentId));
-    const signers = (item.signature?.signers ?? []).map((s) => {
-      // DocuBlock conserva el correo que ya tenía la persona (si estaba registrada por su cédula),
-      // así que se empareja por tipo de firmante (único en el documento, salvo "Avalador"), luego por correo o nombre.
-      const key = (v: string) => placeKey(v);
-      const sameType = progress.signers.filter((p) => key(p.typeSign) === key(s.typeSign));
-      const match = (sameType.length === 1 ? sameType[0] : undefined)
-        ?? progress.signers.find((p) => p.email && p.email.toLowerCase() === s.email.toLowerCase())
-        ?? sameType.find((p) => key(p.name) === key(s.name));
-      return match ? { ...s, signed: match.signed, docublockSignerId: match.endorsementId || s.docublockSignerId } : s;
-    });
+    const signers = mergeSignerProgress(item.signature?.signers ?? [], progress.signers);
     const newlySigned = signers.filter((s, i) => s.signed && !item.signature?.signers[i]?.signed).map((s) => s.name);
     item.lastStatusCheckAt = Timestamp.now();
     if (item.signature) item.signature = { ...item.signature, signers, expiresAt: progress.expiresAt, lastError: null };
@@ -597,7 +601,7 @@ export async function refreshSignatures(ref: DocumentReference, deal: Deal): Pro
   const companyId = deal.companyId;
   const updates: string[] = [];
   for (const doc of deal.documents ?? []) {
-    const label = doc.kind === 'preventa' ? 'Preventa' : 'Promesa';
+    const label = `${doc.kind === 'preventa' ? 'Preventa' : 'Promesa'} v${doc.version}`;
     const path = `companies/${companyId}/deals/${deal.id}/${doc.kind}-v${doc.version}-firmado.pdf`;
     if (await syncDocuBlockItem(doc, { dealId: deal.id, label, signedPdfPath: path }, updates)) changed = true;
   }
@@ -638,13 +642,22 @@ export async function markSignatureCancelled(
   if (!doc?.docublockDocumentId) throw new HttpsError('failed-precondition', 'Ese documento no se ha enviado a firma.');
   if (doc.signatureStatus === 'firmado') throw new HttpsError('failed-precondition', 'El documento ya está firmado.');
   doc.signatureStatus = 'anulado';
-  await saveSignatureState(ref, deal);
+  const saved = await saveSignatureState(ref, deal);
   const titleLabel = target.extraId
     ? (doc as ExtraSignatureDocument).name
     : target.kind === 'preventa' ? 'Preventa' : 'Promesa';
+  const activity = formatSignatureStopActivity({
+    status: 'anulado',
+    documentLabel: titleLabel,
+    version: target.extraId ? undefined : (doc as DealDocument).version,
+    source: 'crm',
+    reason,
+    hasPendingOthers: saved.pending,
+    lotReturnedToReserve: saved.lotReturnedToReserve,
+  });
   await writeDealActivity({
     companyId: deal.companyId, leadId: deal.leadId, dealId: deal.id, actorId: actor.uid, actorName: actor.name,
-    event: 'signature_update', title: `${titleLabel}: firma anulada`, lines: [reason],
+    event: 'signature_update', ...activity,
   });
 }
 
@@ -725,12 +738,18 @@ export async function applyDocuBlockWebhookEvent(
 
   item.signatureStatus = action.status;
   item.lastStatusCheckAt = Timestamp.now();
-  await saveSignatureState(ref, deal);
+  const saved = await saveSignatureState(ref, deal);
 
   const label = targetDoc ? (targetDoc.kind === 'preventa' ? 'Preventa' : 'Promesa') : targetExtra!.name;
-  const actionLabel = action.status === 'rechazado'
-    ? `rechazada${event.signerEmail ? ` por ${event.signerEmail}` : ''}`
-    : action.status === 'anulado' ? 'anulada en DocuBlock' : 'vencida sin completar';
+  const activity = formatSignatureStopActivity({
+    status: action.status,
+    documentLabel: label,
+    version: targetDoc?.version,
+    source: 'docublock',
+    signerEmail: event.signerEmail || undefined,
+    hasPendingOthers: saved.pending,
+    lotReturnedToReserve: saved.lotReturnedToReserve,
+  });
   await writeDealActivity({
     companyId: deal.companyId,
     leadId: deal.leadId,
@@ -738,8 +757,7 @@ export async function applyDocuBlockWebhookEvent(
     actorId: 'docublock',
     actorName: 'DocuBlock',
     event: 'signature_update',
-    title: `${label}: firma ${actionLabel}`,
-    lines: [`Evento webhook v2 (${event.type})`],
+    ...activity,
   });
   return { matched: true, changed: true };
 }

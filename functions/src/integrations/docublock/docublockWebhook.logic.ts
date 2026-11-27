@@ -72,29 +72,32 @@ function stringRecord(v: unknown): Record<string, string> {
   return out;
 }
 
-export function parseDocuBlockWebhookEvent(body: unknown): DocuBlockWebhookEvent | null {
+export function parseDocuBlockWebhookEvent(body: unknown, headerEvent?: string | null): DocuBlockWebhookEvent | null {
   if (!body || typeof body !== 'object') return null;
   const root = body as Record<string, unknown>;
   const data = (root.data && typeof root.data === 'object' ? root.data : {}) as Record<string, unknown>;
   const doc = (data.document && typeof data.document === 'object' ? data.document : {}) as Record<string, unknown>;
-  const signer = (data.signer && typeof data.signer === 'object' ? data.signer : {}) as Record<string, unknown>;
+  const dataSigner = (data.signer && typeof data.signer === 'object' ? data.signer : {}) as Record<string, unknown>;
+  const rootSigner = (root.signer && typeof root.signer === 'object' ? root.signer : {}) as Record<string, unknown>;
 
-  const type = asStr(root.type);
-  const documentId = asStr(doc.id) || asStr(doc._id);
+  const type = asStr(root.type) || asStr(root.event) || asStr(headerEvent);
+  const documentId = asStr(doc.id) || asStr(doc._id) || asStr(root.document_id) || asStr(root.documentId);
   if (!type || !documentId) return null;
+
+  const isV1 = !asStr(root.type) && (Boolean(asStr(root.event)) || Boolean(asStr(root.document_id)));
 
   return {
     id: asStr(root.id),
     type,
-    version: Number(root.version ?? 2) || 2,
-    occurredAt: asStr(root.occurredAt),
+    version: Number(root.version ?? (isV1 ? 1 : 2)) || (isV1 ? 1 : 2),
+    occurredAt: asStr(root.occurredAt) || asStr(root.timestamp),
     organizationId: asStr(root.organizationId),
     documentId,
-    documentCode: asStr(doc.code),
-    documentName: asStr(doc.name),
+    documentCode: asStr(doc.code) || asStr(root.envelope_id),
+    documentName: asStr(doc.name) || asStr(root.contract_type),
     relatedInfo: stringRecord(doc.relatedInfo),
-    signerEmail: asStr(signer.email),
-    signingUrl: asStr(data.signingUrl),
+    signerEmail: asStr(dataSigner.email) || asStr(rootSigner.email),
+    signingUrl: asStr(data.signingUrl) || asStr(root.signing_url) || asStr(root.signingUrl),
   };
 }
 
@@ -108,8 +111,11 @@ export function classifyDocuBlockWebhookEvent(type: string): WebhookEventAction 
     case 'signer.signed':
     case 'document.completed':
     case 'document.anchored':
+    case 'document.signed':
+    case 'document.fully_signed':
       return { kind: 'refresh' };
     case 'signer.rejected':
+    case 'document.rejected':
       return { kind: 'set_status', status: 'rechazado' };
     case 'document.cancelled':
       return { kind: 'set_status', status: 'anulado' };
