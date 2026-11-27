@@ -97,14 +97,16 @@ export const sendDealToSignature = onCall(OPTS, async (request) => {
 
 const DealSchema = z.object({ companyId: z.string().min(1), dealId: z.string().min(1) });
 
+const RefreshSchema = DealSchema.extend({ resyncSigned: z.boolean().optional().default(false) });
+
 /** "Actualizar estado" desde el negocio (además de la consulta automática cada 10 min). */
 export const refreshDealSignature = onCall(OPTS, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
-  const data = parseInput(DealSchema, request.data, 'actualizar la firma');
+  const data = parseInput(RefreshSchema, request.data, 'actualizar la firma');
   assertCompany(ctx, data.companyId);
   const { ref, deal } = await loadDeal(ctx, data.companyId, data.dealId);
-  await refreshSignatures(ref, deal);
+  await refreshSignatures(ref, deal, { forceSignedResync: data.resyncSigned });
   return { status: deal.status };
 });
 

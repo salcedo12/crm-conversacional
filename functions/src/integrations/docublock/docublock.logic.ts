@@ -57,20 +57,32 @@ export interface DocuBlockEndorsement {
   identity?: { _id?: string; signer?: { _id?: string; firstName?: string; lastName?: string; email?: string } };
 }
 
+export interface DocuBlockVersionEntry {
+  path?:              string;
+  url?:               string;
+  file?:              string;
+  expirationSign?:    string;
+  signatureProgress?: string | number;
+  version?:           number;
+  number?:            number;
+  createdAt?:         string;
+  updatedAt?:         string;
+  signedPath?:        string;
+  certificatePath?:   string;
+}
+
 export interface DocuBlockDocument {
   _id:                string;
   name?:              string;
   path?:              string;
+  signedPath?:        string;
+  certificatePath?:   string;
+  certificate?:       string | { path?: string; url?: string };
   state?:             number;
   signatureProgress?: number;
   currentOrder?:      number;
   endorsement?:       DocuBlockEndorsement[];
-  versions?:          Array<{
-    path?: string;
-    expirationSign?: string;
-    signatureProgress?: string;
-    _doc?: { path?: string; expirationSign?: string; signatureProgress?: string };
-  }>;
+  versions?:          Array<DocuBlockVersionEntry & { _doc?: DocuBlockVersionEntry }>;
 }
 
 const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -213,11 +225,31 @@ export interface SignerProgress {
 }
 
 export interface DocumentProgress {
-  status:   SignatureStatus;
-  signers:  SignerProgress[];
-  /** Archivo del documento en DocuBlock (al terminar, el PDF firmado). */
-  fileUrl:  string | null;
+  status:    SignatureStatus;
+  signers:   SignerProgress[];
+  /** Archivo principal candidato en DocuBlock (al terminar, la última versión firmada). */
+  fileUrl:   string | null;
+  /** URLs candidatas ordenadas de más reciente/firmada a respaldo (evita quedar en versión 1). */
+  fileUrls:  string[];
   expiresAt: string | null;
+}
+
+function unwrapVersion(entry: DocuBlockVersionEntry & { _doc?: DocuBlockVersionEntry }): DocuBlockVersionEntry {
+  return entry._doc ? { ...entry._doc, ...entry } : entry;
+}
+
+function versionSortScore(v: DocuBlockVersionEntry, originalIndex: number): number {
+  const num = typeof v.version === 'number' ? v.version : typeof v.number === 'number' ? v.number : NaN;
+  if (Number.isFinite(num)) return num * 1_000_000_000_000;
+  const ts = Date.parse(v.updatedAt || v.createdAt || '');
+  if (Number.isFinite(ts)) return ts;
+  return originalIndex;
+}
+
+function asHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 }
 
 /** Estado del documento para el CRM a partir de la respuesta de DocuBlock. */
@@ -230,17 +262,42 @@ export function documentProgress(doc: DocuBlockDocument, now = new Date()): Docu
     order: e.order ?? 1,
     signed: e.checked === 1,
   }));
-  const version = doc.versions?.[doc.versions.length - 1];
-  const expiresAt = version?.expirationSign ?? version?._doc?.expirationSign ?? null;
+
+  const rawVersions = (doc.versions ?? []).map((entry, idx) => ({ v: unwrapVersion(entry), idx }));
+  const sortedVersions = [...rawVersions].sort((a, b) => versionSortScore(b.v, b.idx) - versionSortScore(a.v, a.idx));
+  const latestVersion = sortedVersions[0]?.v ?? rawVersions[rawVersions.length - 1]?.v;
+  const expiresAt = latestVersion?.expirationSign ?? rawVersions.find((r) => r.v.expirationSign)?.v.expirationSign ?? null;
   const allSigned = signers.length > 0 && signers.every((s) => s.signed);
 
+  // Si signatureProgress viene explícito en DocuBlock (1 = en firma, 3 = terminado con hoja de firmas),
+  // esperamos a signatureProgress === 3 antes de darlo por cerrado para no capturar la v1 antes de que
+  // DocuBlock genere la v2 con la hoja de firmas.
+  const isCompletedByProgress = doc.signatureProgress === COMPLETED_PROGRESS;
+  const isCompleted = doc.signatureProgress === undefined ? allSigned : isCompletedByProgress;
+
   let status: SignatureStatus;
-  if (doc.signatureProgress === COMPLETED_PROGRESS || allSigned) status = 'firmado';
+  if (isCompleted) status = 'firmado';
   else if (expiresAt && new Date(expiresAt).getTime() < now.getTime()) status = 'vencido';
-  else if (signers.some((s) => s.signed)) status = 'firmado_parcial';
+  else if (allSigned || signers.some((s) => s.signed)) status = 'firmado_parcial';
   else status = 'en_firma';
 
-  return { status, signers, fileUrl: version?.path ?? version?._doc?.path ?? doc.path ?? null, expiresAt };
+  const certUrl = typeof doc.certificate === 'string'
+    ? asHttpUrl(doc.certificate)
+    : asHttpUrl(doc.certificate?.url ?? doc.certificate?.path);
+
+  const candidates = [
+    ...sortedVersions.flatMap(({ v }) => [asHttpUrl(v.signedPath), asHttpUrl(v.path), asHttpUrl(v.url), asHttpUrl(v.file), asHttpUrl(v.certificatePath)]),
+    asHttpUrl(doc.signedPath),
+    asHttpUrl(doc.path),
+    certUrl,
+    asHttpUrl(doc.certificatePath),
+    // Respaldo: primero la primera y última versión crudas por si el orden venía invertido sin campo version/fecha
+    ...(rawVersions.length ? [asHttpUrl(rawVersions[0].v.path), asHttpUrl(rawVersions[rawVersions.length - 1].v.path)] : []),
+  ].filter((u): u is string => Boolean(u));
+
+  const fileUrls = [...new Set(candidates)];
+
+  return { status, signers, fileUrl: fileUrls[0] ?? null, fileUrls, expiresAt };
 }
 
 /**

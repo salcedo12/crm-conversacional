@@ -36,7 +36,7 @@ import { getLotStatus, moveLotToTramite, releaseLot, reserveLot } from '../inven
 import { sendAdvisorPush } from '../messages/pushNotifications.service';
 import { clientsCol, dealsCol, userDisplayName } from './dealAccess';
 import { leadRef, writeDealActivity } from './dealAudit';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { isCurrentDocument, latestCurrentDocument, lotLabel, lotSnapshot } from './dealDocumentLot';
 import { formatSignatureStopActivity, signatureDealStatus, isPendingSignature, signatureDocOf } from './dealSignature.logic';
 import type { ClientProfile, Deal, DealDocument, DealDocumentKind, DealSignature, DealSignatureSigner, ExtraSignatureDocument } from './deals.types';
@@ -551,6 +551,45 @@ async function saveSignatureState(
   return { status, pending, lotReturnedToReserve };
 }
 
+async function sha256OfStorageFile(path?: string): Promise<string | null> {
+  if (!path) return null;
+  try {
+    const [buf] = await storage.bucket().file(path).download();
+    return createHash('sha256').update(buf).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+async function downloadBestSignedPdf(
+  fileUrls: string[],
+  unsignedSha256: string | null,
+): Promise<{ buffer: Buffer; matchesUnsigned: boolean; selectedUrl: string }> {
+  let fallback: { buffer: Buffer; selectedUrl: string } | null = null;
+  for (const url of fileUrls) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok) continue;
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (!buffer.length) continue;
+      if (!unsignedSha256) {
+        return { buffer, matchesUnsigned: false, selectedUrl: url };
+      }
+      const hash = createHash('sha256').update(buffer).digest('hex');
+      if (hash !== unsignedSha256) {
+        return { buffer, matchesUnsigned: false, selectedUrl: url };
+      }
+      if (!fallback) fallback = { buffer, selectedUrl: url };
+    } catch (err) {
+      logger.warn('[DealSignature] Error descargando URL candidata de DocuBlock', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  if (fallback) return { ...fallback, matchesUnsigned: true };
+  throw new Error('No se pudo descargar el PDF firmado desde DocuBlock');
+}
+
 async function syncDocuBlockItem(
   item: {
     docublockDocumentId?: string;
@@ -559,13 +598,17 @@ async function syncDocuBlockItem(
     lastStatusCheckAt?: Timestamp;
     signedPdfStoragePath?: string;
     signedAt?: Timestamp;
+    pdfStoragePath?: string;
+    docxStoragePath?: string;
   },
-  opts: { dealId: string; label: string; signedPdfPath: string },
+  opts: { dealId: string; label: string; signedPdfPath: string; forceSignedResync?: boolean },
   updates: string[],
 ): Promise<boolean> {
-  if (!item.docublockDocumentId || !isPendingSignature(item.signatureStatus)) return false;
+  const isSignedResync = Boolean(opts.forceSignedResync && item.signatureStatus === 'firmado');
+  if (!item.docublockDocumentId || (!isPendingSignature(item.signatureStatus) && !isSignedResync)) return false;
   try {
-    const progress = documentProgress(await getDocument(item.docublockDocumentId));
+    const remoteDoc = await getDocument(item.docublockDocumentId);
+    const progress = documentProgress(remoteDoc);
     const signers = mergeSignerProgress(item.signature?.signers ?? [], progress.signers);
     const newlySigned = signers.filter((s, i) => s.signed && !item.signature?.signers[i]?.signed).map((s) => s.name);
     item.lastStatusCheckAt = Timestamp.now();
@@ -573,15 +616,55 @@ async function syncDocuBlockItem(
     if (newlySigned.length) updates.push(`${opts.label}: firmó ${newlySigned.join(', ')}`);
     if (progress.status === 'firmado') {
       // Solo queda "firmado" cuando el PDF firmado ya está en Storage (si falla, se reintenta).
-      if (!progress.fileUrl) throw new Error('DocuBlock no entregó el archivo firmado');
-      item.signedPdfStoragePath = await saveSignedPdf(opts.signedPdfPath, progress.fileUrl);
-      item.signedAt = Timestamp.now();
+      if (!progress.fileUrls.length) throw new Error('DocuBlock no entregó el archivo firmado');
+      const unsignedPath = item.pdfStoragePath || item.docxStoragePath?.replace(/\.docx$/, '.pdf');
+      const unsignedSha256 = await sha256OfStorageFile(unsignedPath);
+      const downloaded = await downloadBestSignedPdf(progress.fileUrls, unsignedSha256);
+
+      if (downloaded.matchesUnsigned) {
+        const versionCount = remoteDoc.versions?.length ?? 0;
+        logger.warn('[DealSignature] PDF descargado coincide con borrador sin firmar', {
+          dealId: opts.dealId,
+          label: opts.label,
+          docublockId: item.docublockDocumentId,
+          versionCount,
+          candidateCount: progress.fileUrls.length,
+          remoteKeys: Object.keys(remoteDoc ?? {}),
+          isSignedResync,
+        });
+        if (!isSignedResync && versionCount < 2) {
+          // DocuBlock acaba de completar las firmas pero aún no publicó la versión 2 con Hoja de Firmas.
+          item.signatureStatus = 'firmado_parcial';
+          if (item.signature) {
+            item.signature = { ...item.signature, lastError: 'Esperando que DocuBlock genere la hoja de firmas (v2)...' };
+          }
+          return true;
+        }
+      }
+
+      if (isSignedResync && downloaded.matchesUnsigned) {
+        if (item.signature) {
+          item.signature = {
+            ...item.signature,
+            lastError: 'DocuBlock devolvió el mismo PDF sin hoja de firmas (verifica el documento en app.docublock.co).',
+          };
+        }
+        return true;
+      }
+
+      await storage.bucket().file(opts.signedPdfPath).save(downloaded.buffer, { contentType: 'application/pdf', resumable: false });
+      item.signedPdfStoragePath = opts.signedPdfPath;
+      if (!item.signedAt) item.signedAt = Timestamp.now();
       item.signatureStatus = 'firmado';
-      updates.push(`${opts.label}: firmado por todos`);
-    } else {
+      if (isSignedResync) {
+        updates.push(`${opts.label}: PDF firmado actualizado desde DocuBlock`);
+      } else {
+        updates.push(`${opts.label}: firmado por todos`);
+      }
+    } else if (!isSignedResync) {
       item.signatureStatus = progress.status;
     }
-    if (progress.status === 'vencido') {
+    if (progress.status === 'vencido' && !isSignedResync) {
       updates.push(`${opts.label}: venció el plazo de firma`);
     }
     return true;
@@ -596,18 +679,22 @@ async function syncDocuBlockItem(
  * Consulta en DocuBlock los documentos en firma del negocio (contratos y adicionales)
  * y actualiza su avance. Al quedar firmado, guarda el PDF firmado en Storage.
  */
-export async function refreshSignatures(ref: DocumentReference, deal: Deal): Promise<{ changed: boolean }> {
+export async function refreshSignatures(
+  ref: DocumentReference,
+  deal: Deal,
+  opts: { forceSignedResync?: boolean } = {},
+): Promise<{ changed: boolean }> {
   let changed = false;
   const companyId = deal.companyId;
   const updates: string[] = [];
   for (const doc of deal.documents ?? []) {
     const label = `${doc.kind === 'preventa' ? 'Preventa' : 'Promesa'} v${doc.version}`;
     const path = `companies/${companyId}/deals/${deal.id}/${doc.kind}-v${doc.version}-firmado.pdf`;
-    if (await syncDocuBlockItem(doc, { dealId: deal.id, label, signedPdfPath: path }, updates)) changed = true;
+    if (await syncDocuBlockItem(doc, { dealId: deal.id, label, signedPdfPath: path, forceSignedResync: opts.forceSignedResync }, updates)) changed = true;
   }
   for (const extra of deal.extraSignatures ?? []) {
     const path = `companies/${companyId}/deals/${deal.id}/extra-signatures/${extra.id}-firmado.pdf`;
-    if (await syncDocuBlockItem(extra, { dealId: deal.id, label: extra.name, signedPdfPath: path }, updates)) changed = true;
+    if (await syncDocuBlockItem(extra, { dealId: deal.id, label: extra.name, signedPdfPath: path, forceSignedResync: opts.forceSignedResync }, updates)) changed = true;
   }
   if (changed) await saveSignatureState(ref, deal);
   if (updates.length) {
@@ -617,13 +704,6 @@ export async function refreshSignatures(ref: DocumentReference, deal: Deal): Pro
     });
   }
   return { changed };
-}
-
-async function saveSignedPdf(path: string, url: string): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`No se pudo descargar el PDF firmado (${res.status})`);
-  await storage.bucket().file(path).save(Buffer.from(await res.arrayBuffer()), { contentType: 'application/pdf', resumable: false });
-  return path;
 }
 
 /** Se anuló en el panel de DocuBlock: el CRM lo marca y deja de consultarlo. */

@@ -119,6 +119,7 @@ export function DealSignatureStatus({ companyId, deal, canManage, canSend, onCha
   };
 
   const hasPending = items.some((i) => pending(i.signatureStatus));
+  const hasSigned = items.some((i) => i.signatureStatus === 'firmado');
 
   return (
     <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 sm:p-5 shadow-lg space-y-4">
@@ -273,16 +274,28 @@ export function DealSignatureStatus({ companyId, deal, canManage, canSend, onCha
         );
       })}
 
-      {hasPending && (
-        <div className="pt-1">
-          <button
-            type="button"
-            disabled={!!busy}
-            onClick={() => run('refresh', () => refreshDealSignature(companyId, deal.id))}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
-          >
-            {busy === 'refresh' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Actualizar estado de firmas
-          </button>
+      {(hasPending || hasSigned) && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {hasPending && (
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => run('refresh', () => refreshDealSignature(companyId, deal.id))}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            >
+              {busy === 'refresh' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Actualizar estado de firmas
+            </button>
+          )}
+          {hasSigned && (
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => run('resync', () => refreshDealSignature(companyId, deal.id, true), 'PDF firmado actualizado desde DocuBlock')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+            >
+              {busy === 'resync' ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Re-sincronizar PDF firmado
+            </button>
+          )}
         </div>
       )}
 

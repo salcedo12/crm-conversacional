@@ -222,3 +222,37 @@ test('formatSignatureStopActivity: mensajes claros al anular, rechazar o vencer 
     ],
   });
 });
+
+test('documentProgress: espera signatureProgress=3 y prioriza versión más reciente o certificado', () => {
+  const signer = (checked: number, order: number) => ({ checked, order, typeSign: 'X', identity: { signer: { _id: `s${order}`, firstName: 'A', lastName: 'B', email: `s${order}@x.co` } } });
+  const future = '2099-01-01T00:00:00.000Z';
+
+  // Todos firmaron (checked=1) pero DocuBlock sigue en signatureProgress=1 generando la v2 con hoja de firmas:
+  // NO debe marcarse 'firmado' todavía para no descargar la v1 sin firmas.
+  const waitingV2 = documentProgress({
+    _id: 'd',
+    signatureProgress: 1,
+    endorsement: [signer(1, 1), signer(1, 2)],
+    versions: [{ path: 'https://s3/v1-sin-firmas.pdf', version: 1, expirationSign: future }],
+  });
+  expect(waitingV2.status).toBe('firmado_parcial');
+
+  // Versiones ordenadas descendente ([v2, v1]) o con _doc wrapper: elige v2 primero y conserva candidatas.
+  const descVersions = documentProgress({
+    _id: 'd',
+    signatureProgress: 3,
+    path: 'https://s3/doc-path.pdf',
+    endorsement: [signer(1, 1), signer(1, 2)],
+    versions: [
+      { _doc: { path: 'https://s3/v2-con-hoja-firmas.pdf', version: 2, expirationSign: future } },
+      { _doc: { path: 'https://s3/v1-sin-firmas.pdf', version: 1, expirationSign: future } },
+    ],
+  });
+  expect(descVersions.status).toBe('firmado');
+  expect(descVersions.fileUrl).toBe('https://s3/v2-con-hoja-firmas.pdf');
+  expect(descVersions.fileUrls).toEqual([
+    'https://s3/v2-con-hoja-firmas.pdf',
+    'https://s3/v1-sin-firmas.pdf',
+    'https://s3/doc-path.pdf',
+  ]);
+});

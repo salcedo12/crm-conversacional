@@ -645,7 +645,7 @@ const _downloadExtraPdf = httpsCallable<
   { companyId: string; dealId: string; extraId: string; signed: boolean },
   { fileName: string; mimeType: string; base64: string }
 >(functions, 'downloadDealExtraSignaturePdf', { timeout: 60_000 });
-const _refreshSignature = httpsCallable<{ companyId: string; dealId: string }, { status: DealStatus }>(functions, 'refreshDealSignature', { timeout: 120_000 });
+const _refreshSignature = httpsCallable<{ companyId: string; dealId: string; resyncSigned?: boolean }, { status: DealStatus }>(functions, 'refreshDealSignature', { timeout: 120_000 });
 const _resendSignature = httpsCallable<{ companyId: string; dealId: string; kind?: DealDocumentKind; extraId?: string; signerId: string }, { ok: true }>(functions, 'resendDealSignature');
 const _cancelSignature = httpsCallable<{ companyId: string; dealId: string; kind?: DealDocumentKind; extraId?: string; reason: string }, { status: DealStatus }>(functions, 'markDealSignatureCancelled');
 
@@ -684,8 +684,8 @@ export async function fetchDealExtraSignaturePdf(
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   return { fileName, blob: new Blob([bytes], { type: mimeType }) };
 }
-export async function refreshDealSignature(companyId: string, dealId: string) {
-  return (await _refreshSignature({ companyId, dealId })).data;
+export async function refreshDealSignature(companyId: string, dealId: string, resyncSigned = false) {
+  return (await _refreshSignature({ companyId, dealId, ...(resyncSigned ? { resyncSigned: true } : {}) })).data;
 }
 export async function resendDealSignature(
   companyId: string,
