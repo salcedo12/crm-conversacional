@@ -53,6 +53,7 @@ export {
   cancelDeal,
   listDealActivity,
   reassignDealAdvisor,
+  setDealBenefitExemption,
 } from './http/deals.function';
 export {
   listInventoryProjects,
@@ -79,7 +80,12 @@ export {
   syncSmartHomeSalesNow,
   setSmartHomeSaleIgnored,
   downloadSmartHomeFile,
+  uploadSmartHomeSaleFile,
+  deleteSmartHomeSaleExtraFile,
   generateSmartHomeTestDocument,
+  saveSmartHomeTestDocs,
+  listSmartHomeTestDocs,
+  downloadSmartHomeTestDoc,
 } from './http/smarthomeSales.function';
 export { listLeadsPage }             from './http/leads.function';
 export {
@@ -216,6 +222,7 @@ export { processSmartHomeFileCopy } from './scheduled/processSmartHomeFileCopy';
 export { processReminders }   from './scheduled/reminders';
 export { processLeadReminders } from './scheduled/leadReminders';
 export { processMorningAgendaSummary, sendMorningAgendaSummaryNow } from './scheduled/processMorningAgendaSummary';
+export { processSeparationReminders } from './scheduled/processSeparationReminders';
 export { scheduledFirestoreBackup } from './scheduled/firestoreBackup';
 export { processFollowUps }   from './scheduled/processFollowUps';
 export { processBroadcasts }  from './scheduled/processBroadcasts';

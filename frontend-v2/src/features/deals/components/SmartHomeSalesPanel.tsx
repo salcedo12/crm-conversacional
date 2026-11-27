@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeDollarSign, CalendarDays, Download, Eye, EyeOff, ExternalLink, FileText, Filter, FlaskConical, Loader2, MapPin,
-  Paperclip, Phone, RefreshCw, RotateCcw, Search, UserRound, X,
+  Paperclip, Phone, RefreshCw, RotateCcw, Search, Trash2, Upload, UserRound, X,
 } from 'lucide-react';
 import { SmartHomeContractSandboxModal } from './SmartHomeContractSandboxModal';
 import {
-  fetchSmartHomeFile, saveBlob, setSmartHomeSaleIgnored, smartHomeFilesUrl,
-  type InventoryOnlySale, type SmartHomeFileBlob, type SmartHomeSale,
+  deleteSmartHomeSaleExtraFile, fetchSmartHomeFile, fetchSmartHomeTestDoc, listSmartHomeTestDocs, saveBlob,
+  setSmartHomeSaleIgnored, smartHomeFilesUrl, uploadSmartHomeSaleFile,
+  type InventoryOnlySale, type SmartHomeExtraFileCategory, type SmartHomeFileBlob, type SmartHomeSale,
+  type SmartHomeTestDocs, type TestDocKind,
 } from '../services/smarthomeSales.service';
 
 type InventoryFilter = 'all' | 'mismatch' | 'missing';
@@ -39,6 +41,33 @@ function syncLabel(value: number | null) {
   return value ? new Date(value).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : 'Nunca';
 }
 
+const MONTH_NAMES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+function saleTimestamp(sale: SmartHomeSale): number {
+  const raw = sale.closeDate || sale.createdDate;
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function saleMonthKey(sale: SmartHomeSale): string {
+  const raw = sale.closeDate || sale.createdDate;
+  if (!raw) return 'sin-fecha';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return 'sin-fecha';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthLabel(key: string): string {
+  if (key === 'sin-fecha') return 'Sin fecha';
+  const [year, month] = key.split('-');
+  const name = MONTH_NAMES_ES[Number(month) - 1];
+  return name ? `${name} ${year}` : key;
+}
+
 export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, companyId, isAdmin, lastSyncAt, syncing, onSync, onChanged }: {
   sales: SmartHomeSale[];
   /** Lotes que la disponibilidad da por vendidos y SmartHome no. */
@@ -52,6 +81,7 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   onChanged: (sale: SmartHomeSale) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [month, setMonth] = useState('all');
   const [sector, setSector] = useState('all');
   const [advisor, setAdvisor] = useState('all');
   const [showIgnored, setShowIgnored] = useState(false);
@@ -59,22 +89,55 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   const [inventoryFilter, setInventoryFilter] = useState<InventoryFilter>('all');
   const [showInventoryOnly, setShowInventoryOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [onlyTestDocs, setOnlyTestDocs] = useState(false);
+  const [testDocs, setTestDocs] = useState<Map<string, SmartHomeTestDocs>>(new Map());
+
+  // Preventas y promesas de prueba guardadas desde el simulador (solo admin).
+  const loadTestDocs = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      setTestDocs(new Map((await listSmartHomeTestDocs(companyId)).map((doc) => [doc.moduleId, doc])));
+    } catch (err) {
+      console.error('[SmartHome] No se pudieron cargar los documentos del simulador', err);
+    }
+  }, [companyId, isAdmin]);
+  useEffect(() => { void loadTestDocs(); }, [loadTestDocs]);
 
   const visible = useMemo(() => sales.filter((sale) => showIgnored || !sale.ignored), [sales, showIgnored]);
+  const monthOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sale of visible) {
+      const key = saleMonthKey(sale);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => {
+      if (a === 'sin-fecha') return 1;
+      if (b === 'sin-fecha') return -1;
+      return b.localeCompare(a);
+    });
+  }, [visible]);
+  const activeMonth = month === 'all' || monthOptions.some(([key]) => key === month) ? month : 'all';
   const sectors = useMemo(() => Array.from(new Set(visible.map((sale) => sale.sector))).sort((a, b) => a.localeCompare(b, 'es')), [visible]);
   const advisors = useMemo(() => Array.from(new Set(visible.map((sale) => sale.advisorName || 'Sin asesor'))).sort((a, b) => a.localeCompare(b, 'es')), [visible]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return visible
+      .filter((sale) => activeMonth === 'all' || saleMonthKey(sale) === activeMonth)
       .filter((sale) => sector === 'all' || sale.sector === sector)
       .filter((sale) => advisor === 'all' || (sale.advisorName || 'Sin asesor') === advisor)
       .filter((sale) => filesFilter === 'all' || (filesFilter === 'with') === (sale.files.length > 0))
       .filter((sale) => inventoryFilter === 'all' || sale.inventoryMatch === inventoryFilter)
+      .filter((sale) => !onlyTestDocs || testDocs.has(sale.id))
       .filter((sale) => !q || [sale.buyerName, sale.identificationNumber, sale.mobileNumber, sale.lotNumber, sale.lotName, sale.sector, sale.advisorName]
         .some((value) => String(value ?? '').toLowerCase().includes(q)))
-      .sort((a, b) => a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true }));
-  }, [visible, search, sector, advisor, filesFilter, inventoryFilter]);
+      .sort((a, b) => (
+        activeMonth !== 'all'
+          ? saleTimestamp(b) - saleTimestamp(a) || a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true })
+          : a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true })
+      ));
+  }, [visible, activeMonth, search, sector, advisor, filesFilter, inventoryFilter, onlyTestDocs, testDocs]);
+  const testDocsCount = visible.filter((sale) => testDocs.has(sale.id)).length;
   const withoutFiles = visible.filter((sale) => !sale.ignored && !sale.files.length).length;
   const mismatches = visible.filter((sale) => !sale.ignored && sale.inventoryMatch === 'mismatch').length;
   const missingInInventory = visible.filter((sale) => !sale.ignored && sale.inventoryMatch === 'missing').length;
@@ -132,6 +195,17 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
           <Search size={15} className="absolute left-3 top-2.5 text-zinc-500" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar comprador, cédula, celular o lote" className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-xs text-zinc-100 outline-none focus:border-emerald-500/60" />
         </label>
+        {monthOptions.length > 0 && (
+          <label className="relative">
+            <CalendarDays size={14} className="pointer-events-none absolute left-3 top-2.5 text-zinc-500" />
+            <select value={activeMonth} onChange={(e) => setMonth(e.target.value)} className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 pl-8 pr-8 text-xs text-zinc-300 outline-none">
+              <option value="all">Todos los meses ({visible.length})</option>
+              {monthOptions.map(([key, count]) => (
+                <option key={key} value={key}>{formatMonthLabel(key)} ({count})</option>
+              ))}
+            </select>
+          </label>
+        )}
         {sectors.length > 1 && (
           <label className="relative">
             <Filter size={14} className="absolute left-3 top-2.5 text-zinc-500" />
@@ -158,6 +232,12 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
             <option value="all">Todos los asesores</option>
             {advisors.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
+        )}
+        {(testDocsCount > 0 || onlyTestDocs) && (
+          <label className="flex items-center gap-1.5 px-1 text-[11px] text-violet-300">
+            <input type="checkbox" checked={onlyTestDocs} onChange={(e) => setOnlyTestDocs(e.target.checked)} className="accent-violet-500" />
+            Con documentos del simulador ({testDocsCount})
+          </label>
         )}
         {isAdmin && ignoredCount > 0 && (
           <label className="flex items-center gap-1.5 px-1 text-[11px] text-zinc-400">
@@ -202,6 +282,16 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
                 <span className={`rounded-full border px-2 py-1 ${sale.files.length ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'}`}>
                   <Paperclip size={10} className="mr-1 inline" />{sale.files.length ? `${sale.files.length} archivo(s)${sale.files.every((file) => file.fromLot) ? ' de otro lote' : ''}` : 'Sin archivos'}
                 </span>
+                {testDocs.has(sale.id) && (
+                  <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-1 text-violet-300">
+                    <FlaskConical size={10} className="mr-1 inline" />Preventa y promesa del simulador
+                  </span>
+                )}
+                {sale.allowManualUpload && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-emerald-300">
+                    <Upload size={10} className="mr-1 inline" />Habilitado subir soportes
+                  </span>
+                )}
                 {sale.identificationNumber && <span className="rounded-full border border-zinc-700 px-2 py-1 text-zinc-400">CC {sale.identificationNumber}</span>}
                 {inventoryLabel(sale) && sale.inventoryMatch && (
                   <span className={`rounded-full border px-2 py-1 ${INVENTORY_PILL[sale.inventoryMatch]}`}>{inventoryLabel(sale)}</span>
@@ -217,6 +307,8 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
           sale={selected}
           companyId={companyId}
           isAdmin={isAdmin}
+          testDocs={testDocs.get(selected.id) ?? null}
+          onTestDocsChanged={() => void loadTestDocs()}
           onClose={() => setSelectedId(null)}
           onChanged={onChanged}
         />
@@ -225,16 +317,25 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   );
 }
 
-function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
+function SmartHomeSaleModal({ sale, companyId, isAdmin, testDocs, onTestDocsChanged, onClose, onChanged }: {
   sale: SmartHomeSale;
   companyId: string;
   isAdmin: boolean;
+  testDocs: SmartHomeTestDocs | null;
+  onTestDocsChanged: () => void;
   onClose: () => void;
   onChanged: (sale: SmartHomeSale) => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [testingContract, setTestingContract] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [uploadCategory, setUploadCategory] = useState<SmartHomeExtraFileCategory>('separation_payment');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [note, setNote] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<(SmartHomeFileBlob & { url: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const filesUrl = sale.prospectId && sale.smartHomeProjectId ? smartHomeFilesUrl(sale) : null;
@@ -245,6 +346,52 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
   // Libera la URL del archivo abierto al cambiarlo o cerrar.
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
+  const handleUploadExtra = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setError('Selecciona el archivo del soporte (PDF o imagen).');
+      return;
+    }
+    const parsedAmount = Number(paymentAmount.replace(/[^\d]/g, ''));
+    if (uploadCategory === 'separation_payment' && (!parsedAmount || !paymentDate)) {
+      setError('Ingresa el valor pagado y la fecha del pago de separación.');
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const added = await uploadSmartHomeSaleFile({
+        companyId,
+        moduleId: sale.id,
+        category: uploadCategory,
+        file: selectedFile,
+        ...(uploadCategory === 'separation_payment' ? { paymentAmount: parsedAmount, paymentDate } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      onChanged({ ...sale, files: [...sale.files, added] });
+      setSelectedFile(null);
+      setPaymentAmount('');
+      setNote('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo subir el soporte.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteExtra = async (fileId: string) => {
+    setDeletingId(fileId);
+    setError(null);
+    try {
+      await deleteSmartHomeSaleExtraFile(companyId, sale.id, fileId);
+      onChanged({ ...sale, files: sale.files.filter((item) => item.id !== fileId) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo eliminar el archivo.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const openFile = async (fileId: string, mode: 'view' | 'download') => {
     setDownloading(`${mode}:${fileId}`);
     setError(null);
@@ -254,6 +401,20 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
       else setPreview({ ...file, url: URL.createObjectURL(file.blob) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo abrir el archivo.');
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const openTestDoc = async (kind: TestDocKind, format: 'pdf' | 'docx') => {
+    setDownloading(`test:${kind}:${format}`);
+    setError(null);
+    try {
+      const file = await fetchSmartHomeTestDoc(companyId, sale.id, kind, format);
+      if (format === 'docx') saveBlob(file.blob, file.fileName);
+      else setPreview({ ...file, url: URL.createObjectURL(file.blob) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo abrir el documento.');
     } finally {
       setDownloading(null);
     }
@@ -331,15 +492,25 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
                     <span className="min-w-0 flex-1 truncate">
                       {file.title}
                       {file.fromLot && <span className="ml-2 text-[10px] text-zinc-500">· subido en {file.fromLot}</span>}
+                      {file.manual && (
+                        <span className="ml-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                          Cargado en CRM{file.uploadedByName ? ` · ${file.uploadedByName}` : ''}
+                        </span>
+                      )}
                     </span>
                     {file.copied ? (
                       <div className="flex shrink-0 gap-1">
-                        <button onClick={() => void openFile(file.id, 'view')} disabled={downloading !== null} title="Ver" className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 px-2 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/10 disabled:opacity-50">
+                        <button onClick={() => void openFile(file.id, 'view')} disabled={downloading !== null || deletingId !== null} title="Ver" className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 px-2 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/10 disabled:opacity-50">
                           {downloading === `view:${file.id}` ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />} Ver
                         </button>
-                        <button onClick={() => void openFile(file.id, 'download')} disabled={downloading !== null} title="Descargar" className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-zinc-800 disabled:opacity-50">
+                        <button onClick={() => void openFile(file.id, 'download')} disabled={downloading !== null || deletingId !== null} title="Descargar" className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-zinc-800 disabled:opacity-50">
                           {downloading === `download:${file.id}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Descargar
                         </button>
+                        {file.manual && (
+                          <button onClick={() => void handleDeleteExtra(file.id)} disabled={downloading !== null || deletingId !== null} title="Eliminar soporte" className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-50">
+                            {deletingId === file.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                          </button>
+                        )}
                       </div>
                     ) : file.missing
                       ? <span className="shrink-0 text-[10px] text-red-300" title="SmartHome lo lista pero el archivo ya no existe en su almacenamiento">No existe en SmartHome</span>
@@ -359,7 +530,115 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
                   ].filter(Boolean).join(' ')}
               </p>
             )}
+
+            {sale.allowManualUpload && (
+              <form onSubmit={(e) => void handleUploadExtra(e)} className="mt-4 space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-emerald-300">Subir soporte o documento faltante</p>
+                  <span className="text-[10px] text-zinc-400">Viaja automáticamente a Expedientes / Solicitudes</span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="block text-[11px] text-zinc-300">
+                    Tipo de documento
+                    <select
+                      value={uploadCategory}
+                      onChange={(e) => setUploadCategory(e.target.value as SmartHomeExtraFileCategory)}
+                      className="mt-1 h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                    >
+                      <option value="separation_payment">Soporte de pago de separación</option>
+                      <option value="buyer_identification">Cédula / documento del comprador</option>
+                      <option value="benefit_authorization">Autorización de bono o descuento</option>
+                      <option value="other">Otro soporte</option>
+                    </select>
+                  </label>
+                  <label className="block text-[11px] text-zinc-300">
+                    Archivo (PDF, JPG, PNG o WEBP · máx. 10 MB)
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.jfif,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                      onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                      className="mt-1 block h-9 w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-300 file:mr-2 file:rounded file:border-0 file:bg-zinc-800 file:px-2 file:py-0.5 file:text-[11px] file:text-zinc-200"
+                    />
+                  </label>
+                </div>
+                {uploadCategory === 'separation_payment' && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="block text-[11px] text-zinc-300">
+                      Valor pagado (COP)
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Ej. 3500000"
+                        value={paymentAmount}
+                        onChange={(e) => setPaymentAmount(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-zinc-300">
+                      Fecha del pago
+                      <input
+                        type="date"
+                        value={paymentDate}
+                        onChange={(e) => setPaymentDate(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="min-w-[200px] flex-1 text-[11px] text-zinc-300">
+                    Nota (opcional)
+                    <input
+                      type="text"
+                      maxLength={300}
+                      placeholder="Ej. Segunda cuota de separación / complemento"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={uploading}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {uploading ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                    {uploading ? 'Subiendo…' : 'Subir soporte'}
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
+
+          {testDocs && (
+            <section className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 md:col-span-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-violet-300"><FlaskConical size={13} /> Documentos del simulador ({testDocs.files.length})</h3>
+              <ul className="mt-3 divide-y divide-zinc-800 rounded-lg border border-zinc-800">
+                {testDocs.files.map((file) => (
+                  <li key={file.kind} className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-300">
+                    <FileText size={13} className="shrink-0 text-violet-400" />
+                    <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
+                    <div className="flex shrink-0 gap-1">
+                      {file.hasPdf && (
+                        <button onClick={() => void openTestDoc(file.kind, 'pdf')} disabled={downloading !== null} className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 px-2 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/10 disabled:opacity-50">
+                          {downloading === `test:${file.kind}:pdf` ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />} Ver
+                        </button>
+                      )}
+                      <button onClick={() => void openTestDoc(file.kind, 'docx')} disabled={downloading !== null} className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-zinc-800 disabled:opacity-50">
+                        {downloading === `test:${file.kind}:docx` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Word
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[10px] text-zinc-500">
+                De prueba, para comparar con lo firmado. Generados por {testDocs.byName}{testDocs.updatedAt ? ` el ${syncLabel(testDocs.updatedAt)}` : ''}.
+              </p>
+              {testDocs.difference !== 0 && (
+                <p className="mt-1 text-[11px] text-amber-300">El plan firmado no cuadra: {testDocs.difference < 0 ? 'sobran' : 'faltan'} {money(Math.abs(testDocs.difference))}. Se replicó igual.</p>
+              )}
+            </section>
+          )}
         </div>
 
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 p-4">
@@ -385,6 +664,8 @@ function SmartHomeSaleModal({ sale, companyId, isAdmin, onClose, onChanged }: {
           companyId={companyId}
           sale={sale}
           isAdmin={isAdmin}
+          saved={testDocs?.input ?? null}
+          onSaved={onTestDocsChanged}
           onClose={() => setTestingContract(false)}
         />
       )}

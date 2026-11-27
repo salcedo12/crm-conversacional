@@ -1,6 +1,9 @@
 import { test, expect } from 'vitest';
 import type { SmartHomeProspect, SmartHomeUnit } from '../../integrations/smarthome/smarthome.client';
-import { attachSiblingFiles, buildInventoryIndex, buildSaleDocs, cleanSector, crmProjectFor, inventoryKeyForUnit, inventoryOnlySales, pickBuyer } from './smarthomeSales.logic';
+import {
+  attachSiblingFiles, buildInventoryIndex, buildSaleDocs, cleanSector, crmProjectFor,
+  inventoryKeyForUnit, inventoryOnlySales, isSmartHomeManualUploadAllowed, pickBuyer,
+} from './smarthomeSales.logic';
 
 const unit = (over: Partial<SmartHomeUnit>): SmartHomeUnit => ({ moduleId: 'm1', status: 3, code: '1', name: '', unit: '', ...over });
 
@@ -115,4 +118,25 @@ test('marca cada venta como coincide / no coincide / no está, y lista lo vendid
   expect(inventoryOnlySales(project, units, index)).toEqual([
     { crmProjectId: 'cañon-arizona', sector: 'TEXAS', lotNumber: '31', lotName: 'LOTE 31 SECTOR TEXAS', smartHomeStatus: 'Disponible' },
   ]);
+});
+
+test('habilita carga manual de documentos solo en los 10 lotes autorizados', () => {
+  const allowed = [
+    { crmProjectId: 'laguna-mar', sector: 'MAR SANTORINI', lotNumber: '61', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR SANTORINI', lotNumber: '257', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR SANTORINI', lotNumber: '258', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR CANARIAS', lotNumber: '28', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR CANARIAS', lotNumber: '135', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR SANTORINI', lotNumber: '07B', lotName: '' },
+    { crmProjectId: 'laguna-mar', sector: 'MAR CANARIAS', lotNumber: '26', lotName: '' },
+    { crmProjectId: 'cañon-arizona', sector: 'LOS ANGELES', lotNumber: '01', lotName: '' },
+    { crmProjectId: 'cañon-arizona', sector: 'TEXAS', lotNumber: '25', lotName: '' },
+    { crmProjectId: 'llano-grande', sector: 'SAN ANTONIO - LLANO GRANDE', lotNumber: '41', lotName: '' },
+  ];
+  for (const lot of allowed) {
+    expect(isSmartHomeManualUploadAllowed(lot)).toBe(true);
+  }
+  expect(isSmartHomeManualUploadAllowed({ crmProjectId: 'laguna-mar', sector: 'MAR SANTORINI', lotNumber: '7', lotName: '' })).toBe(false);
+  expect(isSmartHomeManualUploadAllowed({ crmProjectId: 'llano-grande', sector: 'SAN ANTONIO', lotNumber: '43', lotName: '' })).toBe(false);
+  expect(isSmartHomeManualUploadAllowed({ crmProjectId: 'cañon-arizona', sector: 'LOS ANGELES', lotNumber: '2', lotName: '' })).toBe(false);
 });

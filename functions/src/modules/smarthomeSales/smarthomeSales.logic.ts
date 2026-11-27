@@ -165,6 +165,58 @@ export interface SmartHomeSaleFile {
   fromLot?:    string;
 }
 
+export type SmartHomeExtraFileCategory =
+  | 'separation_payment'
+  | 'buyer_identification'
+  | 'benefit_authorization'
+  | 'other';
+
+export interface SmartHomeExtraFile {
+  id:             string;
+  title:          string;
+  fileName:       string;
+  contentType:    string;
+  size:           number;
+  category:       SmartHomeExtraFileCategory;
+  paymentAmount?: number;
+  paymentDate?:   string;
+  note?:          string;
+  uploadedAtMs:   number;
+  uploadedByUid:  string;
+  uploadedByName: string;
+}
+
+/**
+ * Lotes vendidos en SmartHome habilitados para subir soportes pendientes
+ * (p. ej. cuotas faltantes de separación o documentos del comprador) directo en el CRM.
+ */
+const MANUAL_UPLOAD_ALLOWED_LOTS = new Set([
+  'laguna-mar|MARSANTORINI|61',
+  'laguna-mar|MARSANTORINI|257',
+  'laguna-mar|MARSANTORINI|258',
+  'laguna-mar|MARSANTORINI|7B',
+  'laguna-mar|MARCANARIAS|28',
+  'laguna-mar|MARCANARIAS|135',
+  'laguna-mar|MARCANARIAS|26',
+  'canon-arizona|LOSANGELES|1',
+  'canon-arizona|TEXAS|25',
+  'llano-grande|SANANTONIO|41',
+]);
+
+export function smartHomeManualUploadLotKey(
+  sale: Pick<SmartHomeSaleDoc, 'crmProjectId' | 'sector' | 'lotNumber' | 'lotName'>,
+): string {
+  const project = plain(sale.crmProjectId).toLowerCase().replace(/[^a-z0-9-]+/g, '');
+  const lotKey = inventoryKey(sale.sector, clean(sale.lotNumber) || sale.lotName);
+  return `${project}|${lotKey}`;
+}
+
+export function isSmartHomeManualUploadAllowed(
+  sale: Pick<SmartHomeSaleDoc, 'crmProjectId' | 'sector' | 'lotNumber' | 'lotName'>,
+): boolean {
+  return MANUAL_UPLOAD_ALLOWED_LOTS.has(smartHomeManualUploadLotKey(sale));
+}
+
 const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const plain = (value: unknown) => clean(value).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 

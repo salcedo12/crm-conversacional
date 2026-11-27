@@ -3,6 +3,27 @@ import { functions } from '@/config/firebase';
 
 /** Lotes vendidos en SmartHome (copia diaria en el CRM; ver syncSmartHomeSales en functions). */
 
+export type SmartHomeExtraFileCategory =
+  | 'separation_payment'
+  | 'buyer_identification'
+  | 'benefit_authorization'
+  | 'other';
+
+export interface SmartHomeSaleFileItem {
+  id: string;
+  title: string;
+  copied: boolean;
+  missing?: boolean;
+  fromLot?: string;
+  manual?: boolean;
+  category?: SmartHomeExtraFileCategory;
+  paymentAmount?: number;
+  paymentDate?: string;
+  note?: string;
+  uploadedAtMs?: number;
+  uploadedByName?: string;
+}
+
 export interface SmartHomeSale {
   id: string;                    // moduleId de SmartHome
   smartHomeProjectCode: string;
@@ -31,8 +52,10 @@ export interface SmartHomeSale {
    * copied = ya hay copia en el Storage del CRM (se descarga sin SmartHome).
    * missing = SmartHome lo lista pero el archivo ya no existe allá (no se puede recuperar).
    * fromLot = el archivo se subió en otro lote del mismo comprador.
+   * manual = soporte cargado directamente en el CRM para este lote.
    */
-  files: Array<{ id: string; title: string; copied: boolean; missing?: boolean; fromLot?: string }>;
+  files: SmartHomeSaleFileItem[];
+  allowManualUpload?: boolean;
   ignored: boolean;
   syncedAt: number | null;
   /** Estado del mismo lote en la disponibilidad (VENDIDO, DISPONIBLE, TRAMITE…); null si no está. */
@@ -76,6 +99,26 @@ const _download = httpsCallable<
 >(functions, 'downloadSmartHomeFile');
 const _ignore = httpsCallable<{ companyId: string; moduleId: string; ignored: boolean }, { ok: true }>(functions, 'setSmartHomeSaleIgnored');
 
+const _uploadExtraFile = httpsCallable<
+  {
+    companyId: string;
+    moduleId: string;
+    category: SmartHomeExtraFileCategory;
+    fileName: string;
+    contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+    base64: string;
+    paymentAmount?: number;
+    paymentDate?: string;
+    note?: string;
+  },
+  { file: SmartHomeSaleFileItem }
+>(functions, 'uploadSmartHomeSaleFile', { timeout: 120_000 });
+
+const _deleteExtraFile = httpsCallable<
+  { companyId: string; moduleId: string; fileId: string },
+  { ok: true }
+>(functions, 'deleteSmartHomeSaleExtraFile');
+
 export interface SandboxBuyerInput {
   personKind:           'natural' | 'juridica';
   firstNames:           string;
@@ -93,10 +136,8 @@ export interface SandboxBuyerInput {
   email:                string;
 }
 
-export interface GenerateSmartHomeTestDocInput {
-  companyId:   string;
-  kind:        'preventa' | 'promesa';
-  format:      'pdf' | 'docx';
+/** Datos del contrato de prueba (los mismos sirven para preventa y promesa). */
+export interface SandboxInput {
   advisorName: string;
   issuedDate?: string;
   lot: {
@@ -117,6 +158,47 @@ export interface GenerateSmartHomeTestDocInput {
     referredBy?: string;
     notes?:      string;
   };
+  /** Permite replicar un contrato real cuyo plan no cuadra. */
+  allowUnbalanced?: boolean;
+}
+
+export type TestDocKind = 'preventa' | 'promesa';
+
+export interface GenerateSmartHomeTestDocInput extends SandboxInput {
+  companyId: string;
+  kind:      TestDocKind;
+  format:    'pdf' | 'docx';
+}
+
+/** Preventa y promesa de prueba guardadas en la tarjeta de una venta. */
+export interface SmartHomeTestDocs {
+  moduleId:   string;
+  input:      SandboxInput;
+  difference: number;
+  files:      Array<{ kind: TestDocKind; fileName: string; hasPdf: boolean }>;
+  updatedAt:  number | null;
+  byName:     string;
+}
+
+const _saveTestDocs = httpsCallable<SandboxInput & { companyId: string; moduleId: string }, { ok: true; difference: number }>(functions, 'saveSmartHomeTestDocs', { timeout: 180_000 });
+const _listTestDocs = httpsCallable<{ companyId: string }, { docs: SmartHomeTestDocs[] }>(functions, 'listSmartHomeTestDocs');
+const _downloadTestDoc = httpsCallable<
+  { companyId: string; moduleId: string; kind: TestDocKind; format: 'pdf' | 'docx' },
+  { fileName: string; mimeType: string; base64: string }
+>(functions, 'downloadSmartHomeTestDoc');
+
+export async function saveSmartHomeTestDocs(companyId: string, moduleId: string, input: SandboxInput): Promise<void> {
+  await _saveTestDocs({ companyId, moduleId, ...input });
+}
+
+export async function listSmartHomeTestDocs(companyId: string): Promise<SmartHomeTestDocs[]> {
+  return (await _listTestDocs({ companyId })).data.docs;
+}
+
+export async function fetchSmartHomeTestDoc(companyId: string, moduleId: string, kind: TestDocKind, format: 'pdf' | 'docx'): Promise<SmartHomeFileBlob> {
+  const { fileName, mimeType, base64 } = (await _downloadTestDoc({ companyId, moduleId, kind, format })).data;
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return { blob: new Blob([bytes], { type: mimeType }), fileName, contentType: mimeType, kind: previewKind(mimeType, fileName) };
 }
 
 const _generateTestDoc = httpsCallable<
@@ -184,6 +266,73 @@ export async function downloadSmartHomeFile(companyId: string, fileId: string): 
 
 export async function setSmartHomeSaleIgnored(companyId: string, moduleId: string, ignored: boolean): Promise<void> {
   await _ignore({ companyId, moduleId, ignored });
+}
+
+type AllowedMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+
+const EXTRA_MIME_BY_EXT: Record<string, AllowedMime> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
+
+function resolveExtraContentType(file: File): AllowedMime {
+  if (file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp' || file.type === 'application/pdf') {
+    return file.type;
+  }
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const mapped = EXTRA_MIME_BY_EXT[ext];
+  if (mapped) return mapped;
+  throw new Error('Formato no permitido. Sube un archivo PDF, JPG, PNG o WEBP.');
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const comma = result.indexOf(',');
+      if (comma < 0) return reject(new Error('Contenido inválido del archivo.'));
+      resolve(result.slice(comma + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadSmartHomeSaleFile(input: {
+  companyId: string;
+  moduleId: string;
+  category: SmartHomeExtraFileCategory;
+  file: File;
+  paymentAmount?: number;
+  paymentDate?: string;
+  note?: string;
+}): Promise<SmartHomeSaleFileItem> {
+  if (input.file.size > 10 * 1024 * 1024) {
+    throw new Error('El archivo debe pesar máximo 10 MB.');
+  }
+  const contentType = resolveExtraContentType(input.file);
+  const base64 = await fileToBase64(input.file);
+  const { file } = (await _uploadExtraFile({
+    companyId: input.companyId,
+    moduleId: input.moduleId,
+    category: input.category,
+    fileName: input.file.name,
+    contentType,
+    base64,
+    ...(input.paymentAmount ? { paymentAmount: input.paymentAmount } : {}),
+    ...(input.paymentDate ? { paymentDate: input.paymentDate } : {}),
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+  })).data;
+  return file;
+}
+
+export async function deleteSmartHomeSaleExtraFile(companyId: string, moduleId: string, fileId: string): Promise<void> {
+  await _deleteExtraFile({ companyId, moduleId, fileId });
 }
 
 /** Gestor de archivos del cliente en SmartHome (requiere sesión iniciada en SmartHome). */

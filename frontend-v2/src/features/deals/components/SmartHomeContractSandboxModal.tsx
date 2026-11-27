@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Eye, FileText, FlaskConical, Plus, Trash2, Users, X } from 'lucide-react';
+import { Download, Eye, FileText, FlaskConical, Plus, Save, Trash2, Users, X } from 'lucide-react';
 import { Button } from '@/shared/components/Button';
 import { DealField as Field, DealSheet, DealSheetFooter, dealInputCls as inputCls } from './DealSheet';
 import {
@@ -13,7 +13,9 @@ import {
 import {
   generateSmartHomeTestDocument,
   saveBlob,
+  saveSmartHomeTestDocs,
   type SandboxBuyerInput,
+  type SandboxInput,
   type SmartHomeFileBlob,
   type SmartHomeSale,
 } from '../services/smarthomeSales.service';
@@ -32,6 +34,9 @@ interface Props {
   companyId: string;
   sale:      SmartHomeSale;
   isAdmin:   boolean;
+  /** Datos con los que se guardaron los documentos de la tarjeta; si hay, el simulador abre con ellos. */
+  saved?:    SandboxInput | null;
+  onSaved:   () => void;
   onClose:   () => void;
 }
 
@@ -107,19 +112,21 @@ const emptyBuyer = (): SandboxBuyerInput => ({
 
 /**
  * Simulador aislado para generar Preventa y Promesa con los datos de una venta real
- * de SmartHome sin escribir ni tocar inventario, CRM ni DocuBlock.
+ * de SmartHome sin tocar inventario, negocios ni DocuBlock. Un admin puede dejar los
+ * documentos guardados en la tarjeta de la venta para analizarlos.
  */
-export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClose }: Props) {
-  const [projectId, setProjectId] = useState(sale.crmProjectId);
-  const [sector, setSector] = useState(sale.sector);
-  const [lotNumber, setLotNumber] = useState(sale.lotNumber);
-  const [lotCode, setLotCode] = useState(sale.lotNumber);
-  const [areaM2, setAreaM2] = useState(sale.areaM2 || 0);
-  const [corner, setCorner] = useState(/\besquiner/i.test(sale.lotName));
-  const [advisorName, setAdvisorName] = useState(sale.advisorName || 'Asesor');
-  const [issuedDate, setIssuedDate] = useState(() => isoDateOr(sale.closeDate, todayISO()));
+export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, saved, onSaved, onClose }: Props) {
+  const [projectId, setProjectId] = useState(saved?.lot.projectId ?? sale.crmProjectId);
+  const [sector, setSector] = useState(saved?.lot.sector ?? sale.sector);
+  const [lotNumber, setLotNumber] = useState(saved?.lot.lotNumber ?? sale.lotNumber);
+  const [lotCode, setLotCode] = useState(saved?.lot.lotCode ?? sale.lotNumber);
+  const [areaM2, setAreaM2] = useState(saved?.lot.areaM2 ?? (sale.areaM2 || 0));
+  const [corner, setCorner] = useState(saved?.lot.corner ?? /\besquiner/i.test(sale.lotName));
+  const [advisorName, setAdvisorName] = useState(saved?.advisorName ?? (sale.advisorName || 'Asesor'));
+  const [issuedDate, setIssuedDate] = useState(() => saved?.issuedDate ?? isoDateOr(sale.closeDate, todayISO()));
 
   const [buyers, setBuyers] = useState<SandboxBuyerInput[]>(() => {
+    if (saved) return saved.buyers;
     const { firstNames, lastNames } = splitFullName(sale.buyerName);
     return [{
       personKind: 'natural',
@@ -139,14 +146,16 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
     }];
   });
 
-  const [landValue, setLandValue] = useState(() => Math.max(0, Math.round(sale.value || 0)));
-  const [termMonths, setTermMonths] = useState(() => (sale.deposit && sale.value && sale.deposit >= sale.value ? 0 : 36));
-  const [benefit, setBenefit] = useState(0);
-  const [severanceAmount, setSeveranceAmount] = useState(0);
-  const [severanceFund, setSeveranceFund] = useState('');
-  const [referredBy, setReferredBy] = useState('');
+  const [landValue, setLandValue] = useState(() => saved?.plan.landValue ?? Math.max(0, Math.round(sale.value || 0)));
+  const [termMonths, setTermMonths] = useState(() => saved?.plan.termMonths ?? (sale.deposit && sale.value && sale.deposit >= sale.value ? 0 : 36));
+  const [benefit, setBenefit] = useState(saved?.plan.benefit ?? 0);
+  const [severanceAmount, setSeveranceAmount] = useState(saved?.plan.severance?.amount ?? 0);
+  const [severanceFund, setSeveranceFund] = useState(saved?.plan.severance?.fundName ?? '');
+  const [referredBy, setReferredBy] = useState(saved?.plan.referredBy ?? '');
+  const [notes, setNotes] = useState(saved?.plan.notes ?? '');
+  const [allowUnbalanced, setAllowUnbalanced] = useState(saved?.allowUnbalanced ?? false);
   const [rows, setRows] = useState<PlanRow[]>(() =>
-    defaultRowsForSale(sale, Math.max(0, Math.round(sale.value || 0)), sale.deposit && sale.value && sale.deposit >= sale.value ? 0 : 36, 0, 0),
+    saved?.plan.rows ?? defaultRowsForSale(sale, Math.max(0, Math.round(sale.value || 0)), sale.deposit && sale.value && sale.deposit >= sale.value ? 0 : 36, 0, 0),
   );
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -182,44 +191,59 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
     setBuyers((prev) => prev.map((b, idx) => (idx === i ? { ...b, ...patch } : b)));
   };
 
+  const buildInput = (): SandboxInput => ({
+    advisorName: advisorName.trim() || 'Asesor',
+    issuedDate,
+    lot: {
+      projectId,
+      sector: sector.trim() || 'GENERAL',
+      lotNumber: lotNumber.trim() || '1',
+      lotCode: lotCode.trim(),
+      areaM2: Number(areaM2) || 0,
+      corner,
+    },
+    buyers: buyers.map((b) => ({
+      ...b,
+      firstNames: b.firstNames.trim() || 'COMPRADOR',
+      lastNames: b.lastNames.trim(),
+      identificationNumber: b.identificationNumber.trim() || '0',
+      expeditionCity: b.expeditionCity.trim() || 'IBAGUÉ',
+      residenceCity: b.residenceCity.trim(),
+      address: b.address.trim() || 'Por definir',
+      mobile: b.mobile.trim() || '+573000000000',
+      email: b.email.trim() || 'prueba@meraki.co',
+    })),
+    plan: {
+      landValue,
+      termMonths,
+      benefit,
+      severance,
+      rows,
+      ...(referredBy.trim() ? { referredBy: referredBy.trim() } : {}),
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+    },
+    allowUnbalanced: allowUnbalanced && summary.difference !== 0,
+  });
+
+  const saveToCard = async () => {
+    setBusyKey('save');
+    setError(null);
+    try {
+      await saveSmartHomeTestDocs(companyId, sale.id, buildInput());
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron guardar los documentos.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const runDoc = async (kind: 'preventa' | 'promesa', format: 'pdf' | 'docx') => {
     setBusyKey(`${kind}:${format}`);
     setError(null);
     try {
-      const file = await generateSmartHomeTestDocument({
-        companyId,
-        kind,
-        format,
-        advisorName: advisorName.trim() || 'Asesor',
-        issuedDate,
-        lot: {
-          projectId,
-          sector: sector.trim() || 'GENERAL',
-          lotNumber: lotNumber.trim() || '1',
-          lotCode: lotCode.trim(),
-          areaM2: Number(areaM2) || 0,
-          corner,
-        },
-        buyers: buyers.map((b) => ({
-          ...b,
-          firstNames: b.firstNames.trim() || 'COMPRADOR',
-          lastNames: b.lastNames.trim(),
-          identificationNumber: b.identificationNumber.trim() || '0',
-          expeditionCity: b.expeditionCity.trim() || 'IBAGUÉ',
-          residenceCity: b.residenceCity.trim() || 'IBAGUÉ',
-          address: b.address.trim() || 'Por definir',
-          mobile: b.mobile.trim() || '+573000000000',
-          email: b.email.trim() || 'prueba@meraki.co',
-        })),
-        plan: {
-          landValue,
-          termMonths,
-          benefit,
-          severance,
-          rows,
-          ...(referredBy.trim() ? { referredBy: referredBy.trim() } : {}),
-        },
-      });
+      const file = await generateSmartHomeTestDocument({ companyId, kind, format, ...buildInput() });
       if (format === 'docx') {
         saveBlob(file.blob, file.fileName);
       } else {
@@ -236,7 +260,9 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
     }
   };
 
-  const canGenerate = landValue > 0 && summary.issues.length === 0 && buyers.every((b) => b.firstNames.trim() && b.identificationNumber.trim());
+  const otherIssues = summary.issues.filter((issue) => !/^(Faltan \d+ pesos|Las cuotas superan)/.test(issue));
+  const planOk = allowUnbalanced ? otherIssues.length === 0 : summary.issues.length === 0;
+  const canGenerate = landValue > 0 && planOk && buyers.every((b) => b.firstNames.trim() && b.identificationNumber.trim());
 
   return (
     <>
@@ -308,6 +334,20 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
       >
         <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
           <strong>Modo prueba aislado:</strong> no modifica inventario, ni crea negocios reales, ni envía datos a SmartHome o DocuBlock. Como SmartHome no expone fecha de expedición, dirección o cuotas detalladas en esta vista, prellenamos lo disponible para que ajustes lo que falte antes de comparar.
+          {isAdmin && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                disabled={!canGenerate || busyKey !== null}
+                loading={busyKey === 'save'}
+                onClick={() => void saveToCard()}
+                className="h-8 px-3 text-xs"
+              >
+                <Save size={13} /> Guardar en la tarjeta
+              </Button>
+              <span className="text-[11px] text-sky-300/80">Deja la preventa y la promesa dentro de esta venta, como documentos de prueba{saved ? ' (reemplaza las guardadas)' : ''}.</span>
+            </div>
+          )}
         </div>
 
         {/* 1. Lote y fecha */}
@@ -481,6 +521,16 @@ export function SmartHomeContractSandboxModal({ companyId, sale, isAdmin, onClos
             <Field label="Fondo de cesantías">
               <input className={inputCls} value={severanceFund} placeholder="Ej: Porvenir" onChange={(e) => setSeveranceFund(e.target.value)} />
             </Field>
+          )}
+
+          <Field label="Observaciones">
+            <input className={inputCls} value={notes} placeholder="Opcional" onChange={(e) => setNotes(e.target.value)} />
+          </Field>
+          {summary.difference !== 0 && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-amber-300">
+              <input type="checkbox" checked={allowUnbalanced} onChange={(e) => setAllowUnbalanced(e.target.checked)} className="h-4 w-4 accent-amber-500" />
+              Replicar el contrato firmado aunque el plan no cuadre (solo pruebas)
+            </label>
           )}
 
           <div className="space-y-2 pt-1">
