@@ -26,6 +26,8 @@ export interface ClientInput {
   personKind:           PersonKind;
   firstNames:           string;
   lastNames:            string;
+  businessName?:        string;
+  identificationRepLegal?: string;
   birthDate?:           string;   // 'YYYY-MM-DD'
   maritalStatus?:       MaritalStatus;
   gender?:              Gender;
@@ -92,6 +94,7 @@ export interface DealSummary {
   advisorId:     string;
   advisorName?:  string;
   leadName?:     string;
+  projectId?:    string;
   status:        DealStatus;
   buyers:        Array<{ clientId: string; order: number }>;
   buyerNames?:   string[];
@@ -102,6 +105,7 @@ export interface DealSummary {
   documents?:       DealDocumentInfo[];
   extraSignatures?: ExtraSignatureDocInfo[];
   attachments?:     DealAttachment[];
+  benefitExemption?: DealBenefitExemption | null;
   cancelReason?: string;
   createdAt:     number | null;
   updatedAt:     number | null;
@@ -119,6 +123,14 @@ export interface DocumentLot {
   lotNumber: string;
   lotCode?: string;
   inventoryLotId?: string;
+}
+
+export interface DealBenefitExemption {
+  waived:        boolean;
+  reason?:       string;
+  updatedAt:     number | null;
+  updatedBy:     string;
+  updatedByName: string;
 }
 
 export interface DealAttachment {
@@ -179,6 +191,27 @@ export const PROJECT_NAMES: Record<string, string> = {
   'llano-grande': 'Llano Grande',
 };
 
+export const DEAL_PROJECT_OPTIONS = [
+  { id: 'laguna-mar', name: 'Laguna Mar' },
+  { id: 'cañon-arizona', name: 'Cañón de Arizona' },
+  { id: 'arizona-1', name: 'Arizona 1' },
+  { id: 'arizona-2', name: 'Arizona 2' },
+  { id: 'gran-arizona', name: 'Gran Arizona' },
+  { id: 'llano-grande', name: 'Llano Grande' },
+  { id: 'sobre-montañas', name: 'Sobre Montañas' },
+  { id: 'rio-claro', name: 'Río Claro' },
+] as const;
+
+const normProjectKey = (s: string) =>
+  s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+
+export function resolveDealProjectId(hint?: string): string {
+  if (!hint) return '';
+  const target = normProjectKey(hint);
+  if (!target) return '';
+  return DEAL_PROJECT_OPTIONS.find((p) => normProjectKey(p.id) === target || normProjectKey(p.name) === target)?.id ?? '';
+}
+
 export function projectName(projectId: string | undefined): string {
   if (!projectId) return 'Proyecto sin definir';
   return PROJECT_NAMES[projectId] || projectId.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -212,7 +245,7 @@ export function canEditDealConditions(status: DealStatus, isAdmin: boolean): boo
 const _list   = httpsCallable<{ companyId: string; leadId: string }, { deals: DealSummary[] }>(functions, 'listLeadDeals');
 const _listCompany = httpsCallable<{ companyId: string }, { deals: DealSummary[] }>(functions, 'listCompanyDeals');
 const _get = httpsCallable<{ companyId: string; dealId: string }, { deal: DealSummary }>(functions, 'getDeal');
-const _create = httpsCallable<{ companyId: string; leadId: string; advisorId?: string; copyBuyersFromDealId?: string }, { dealId: string }>(functions, 'createDeal');
+const _create = httpsCallable<{ companyId: string; leadId: string; advisorId?: string; projectId?: string; copyBuyersFromDealId?: string }, { dealId: string }>(functions, 'createDeal');
 const _find   = httpsCallable<
   { companyId: string; identificationKind: IdentificationKind; identificationNumber: string },
   { client: ClientProfile | null }
@@ -239,11 +272,13 @@ export async function createDeal(
   leadId: string,
   advisorId?: string,
   copyBuyersFromDealId?: string,
+  projectId?: string,
 ): Promise<string> {
   const res = await _create({
     companyId,
     leadId,
     ...(advisorId ? { advisorId } : {}),
+    ...(projectId ? { projectId } : {}),
     ...(copyBuyersFromDealId ? { copyBuyersFromDealId } : {}),
   });
   return res.data.dealId;
@@ -275,7 +310,7 @@ const _uploadAttachment = httpsCallable<{
   paymentAmount?: number;
   paymentDate?: string;
   note?: string;
-}, { attachment: DealAttachment }>(functions, 'uploadDealAttachment');
+}, { attachment: DealAttachment }>(functions, 'uploadDealAttachment', { timeout: 120_000 });
 const _downloadAttachment = httpsCallable<
   { companyId: string; dealId: string; attachmentId: string },
   { fileName: string; contentType: string; base64: string }
@@ -672,23 +707,31 @@ export async function markDealSignatureCancelled(
 }
 
 const _generate = httpsCallable<
-  { companyId: string; dealId: string; kind: DealDocumentKind },
-  { kind: DealDocumentKind; version: number; fileName: string; snapshotHash: string }
->(functions, 'generateDealDocument');
+  { companyId: string; dealId: string; kind: DealDocumentKind; withPdf?: boolean },
+  { kind: DealDocumentKind; version: number; fileName: string; snapshotHash: string; pdfBase64?: string; pdfFileName?: string }
+>(functions, 'generateDealDocument', { timeout: 120_000 });
 const _download = httpsCallable<
   { companyId: string; dealId: string; kind: DealDocumentKind; version: number; format?: 'docx' | 'pdf' | 'signed' },
   { fileName: string; mimeType: string; base64: string }
 >(functions, 'downloadDealDocument', { timeout: 120_000 });
 
-export async function generateDealDocument(companyId: string, dealId: string, kind: DealDocumentKind) {
-  return (await _generate({ companyId, dealId, kind })).data;
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: mimeType });
+}
+
+export async function generateDealDocument(companyId: string, dealId: string, kind: DealDocumentKind, withPdf = false) {
+  const data = (await _generate({ companyId, dealId, kind, withPdf })).data;
+  const pdf = data.pdfBase64
+    ? { fileName: data.pdfFileName || data.fileName.replace(/\.docx$/, '.pdf'), blob: base64ToBlob(data.pdfBase64, 'application/pdf') }
+    : undefined;
+  return { ...data, pdf };
 }
 
 /** El documento generado como PDF (convertido en nuestro servidor) para verlo tal como se imprime. */
 export async function fetchDealDocumentPdf(companyId: string, dealId: string, kind: DealDocumentKind, version: number, signed = false): Promise<{ fileName: string; blob: Blob }> {
   const { fileName, mimeType, base64 } = (await _download({ companyId, dealId, kind, version, format: signed ? 'signed' : 'pdf' })).data;
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  return { fileName, blob: new Blob([bytes], { type: mimeType }) };
+  return { fileName, blob: base64ToBlob(base64, mimeType) };
 }
 
 export function saveDealDocument(fileName: string, blob: Blob): void {
@@ -740,6 +783,20 @@ const _reassignAdvisor = httpsCallable<{ companyId: string; dealId: string; advi
 
 export async function reassignDealAdvisor(companyId: string, dealId: string, advisorId: string): Promise<{ ok: true; advisorName: string }> {
   return (await _reassignAdvisor({ companyId, dealId, advisorId })).data;
+}
+
+const _setBenefitExemption = httpsCallable<
+  { companyId: string; dealId: string; waived: boolean; reason?: string },
+  { benefitExemption: DealBenefitExemption | null }
+>(functions, 'setDealBenefitExemption');
+
+export async function setDealBenefitExemption(
+  companyId: string,
+  dealId: string,
+  waived: boolean,
+  reason?: string,
+): Promise<DealBenefitExemption | null> {
+  return (await _setBenefitExemption({ companyId, dealId, waived, ...(reason?.trim() ? { reason: reason.trim() } : {}) })).data.benefitExemption;
 }
 
 export interface DocuBlockCountry { name: string; cities: string[] }

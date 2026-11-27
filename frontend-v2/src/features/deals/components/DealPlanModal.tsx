@@ -54,8 +54,8 @@ const KIND_LABELS: Record<InstallmentKind, string> = {
 /** Valor del selector de plazo para el plazo especial (por fuera de la lista de precios). */
 const SPECIAL = 'especial';
 
-/** Separación por defecto de los contratos de ejemplo ($6.000.000 en 2 cuotas). */
-const DEFAULT_SEPARATION = 6_000_000;
+/** Separación por defecto ($7.000.000 en 2 cuotas). */
+const DEFAULT_SEPARATION = 7_000_000;
 
 const INVALID_CALENDAR_MSG = 'Esa fecha no existe en el calendario (revisa los días del mes; ej. febrero solo tiene 28 días, o 29 en año bisiesto).';
 
@@ -1105,6 +1105,9 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
               <SubTitle right={<span className="text-xs font-medium normal-case tracking-normal text-zinc-300 sm:text-[11px]">Total: {formatPesos(simple.separationTotal)}</span>}>
                 Pagos de separación
               </SubTitle>
+              <p className="mb-2 text-[11px] text-zinc-400">
+                Define las fechas y valores pactados (por defecto 2 cuotas). Si el cliente luego abona montos o fechas distintas, los comprobantes se suman automáticamente al total.
+              </p>
               <div className="space-y-2">
                 {(simple.separationPayments ?? []).map((payment, i) => (
                   <AmountDateRow

@@ -24,6 +24,8 @@ export interface ClientProfile {
   personKind:           PersonKind;
   firstNames:           string;
   lastNames:            string;
+  businessName?:        string;
+  identificationRepLegal?: string;
   birthDate?:           string;   // 'YYYY-MM-DD'
   maritalStatus?:       MaritalStatus;
   gender?:              Gender;
@@ -259,11 +261,21 @@ export interface PlanTotals {
   earnestMoney:  number;
 }
 
+export interface DealBenefitExemption {
+  waived:        boolean;
+  reason?:       string;
+  updatedAt:     Timestamp;
+  updatedBy:     string;
+  updatedByName: string;
+}
+
 export interface Deal {
   id:          string;
   companyId:   string;
   leadId:      string;
   advisorId:   string;
+  /** Proyecto elegido al crear el negocio (antes de apartar lote). */
+  projectId?:  string;
   status:      DealStatus;
   buyers:      DealBuyer[];
   buyerNames?: string[];   // denormalizado para listados
@@ -272,6 +284,7 @@ export interface Deal {
   planTotals?: PlanTotals;
   draftPlan?:  Omit<PaymentPlan, 'specialTerm'> | null;
   planApproval?: DealPlanApproval | null;
+  benefitExemption?: DealBenefitExemption | null;
   documents:   DealDocument[];
   extraSignatures?: ExtraSignatureDocument[];
   attachments?: DealAttachment[];

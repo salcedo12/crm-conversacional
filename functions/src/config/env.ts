@@ -165,6 +165,11 @@ export const env = {
    * al asesor comercial. Por defecto 'recordatorio_seguimiento_asesor'.
    */
   advisorReminderTemplate: () => process.env.ADVISOR_REMINDER_TEMPLATE || 'recordatorio_seguimiento_asesor',
+  /**
+   * Nombre de la plantilla de WhatsApp aprobada para avisar al asesor 1 día antes
+   * del vencimiento de una cuota de separación. Por defecto 'vencimiento_separacion_asesor'.
+   */
+  separationReminderTemplate: () => process.env.SEPARATION_REMINDER_TEMPLATE || 'vencimiento_separacion_asesor',
 
   // ── Dapta (llamadas con IA) ────────────────────────────────────────────────
   /** URL del trigger en Dapta (Flow Studio / API) que inicia una llamada saliente. */

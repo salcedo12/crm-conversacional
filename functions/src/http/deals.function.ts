@@ -7,12 +7,13 @@ import { ADMIN_ROLES, requireAuth, requireRole, assertCompany, WRITE_ROLES } fro
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
 import { leadsRepository } from '../modules/leads/leads.repository';
 import { ClientInputSchema, clientDocId, normalizeIdentification, MAX_BUYERS } from '../modules/deals/clientProfile';
-import type { ClientProfile, Deal, DealAttachment, DealAttachmentCategory } from '../modules/deals/deals.types';
+import type { ClientProfile, Deal, DealAttachment, DealAttachmentCategory, DealBenefitExemption } from '../modules/deals/deals.types';
 import { canEditDealBuyers, clientsCol, dealsCol, draftStatusFor, EDITABLE_STATUSES, isAdmin, loadDeal, parseInput, userDisplayName } from '../modules/deals/dealAccess';
 import { dealActivityDoc, dealActivityRef, leadRef, syncDealActivityToLeadAndSmartHome } from '../modules/deals/dealAudit';
 import { phoneTail, toNormalizedPhone } from '../utils/phone';
-import { backfillDealLots, lotSnapshot } from '../modules/deals/dealDocumentLot';
+import { backfillDealLots, lotSnapshot, supersedeUnsignedDrafts } from '../modules/deals/dealDocumentLot';
 import { isPendingSignature } from '../modules/deals/dealSignature.logic';
+import { INVENTORY_PROJECT_NAMES } from '../modules/inventory/inventory.logic';
 import { releaseLot } from '../modules/inventory/lotReservation.service';
 
 /**
@@ -43,6 +44,12 @@ function serializeDeal(deal: Deal) {
       ...a,
       uploadedAt: a.uploadedAt?.toMillis?.() ?? null,
     })),
+    benefitExemption: deal.benefitExemption
+      ? {
+          ...deal.benefitExemption,
+          updatedAt: deal.benefitExemption.updatedAt?.toMillis?.() ?? null,
+        }
+      : null,
   };
 }
 
@@ -68,6 +75,7 @@ async function loadBuyerProfiles(companyId: string, deal: Deal) {
 const LeadDealsSchema = z.object({ companyId: z.string().min(1), leadId: z.string().min(1) });
 const CreateDealSchema = LeadDealsSchema.extend({
   advisorId:            z.string().min(1).optional(),
+  projectId:            z.string().trim().min(1).max(60).optional(),
   copyBuyersFromDealId: z.string().min(1).optional(),
 });
 
@@ -130,7 +138,7 @@ export const listCompanyDeals = onCall({ region: 'us-central1', timeoutSeconds: 
   };
 });
 
-export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
   const data = parseInput(CreateDealSchema, request.data, 'crear el negocio');
@@ -194,6 +202,7 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 30 }, 
     companyId: data.companyId,
     leadId: data.leadId,
     advisorId,
+    ...(data.projectId ? { projectId: data.projectId } : {}),
     status: 'borrador',
     buyers: inheritedBuyers,
     ...(inheritedBuyerNames.length ? { buyerNames: inheritedBuyerNames } : {}),
@@ -212,7 +221,12 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 30 }, 
   const batch = db.batch();
   batch.set(ref, { ...deal, createdBy: ctx.uid });
   const createTitle = inheritedBuyers.length ? 'Nuevo negocio creado (compradores vinculados)' : 'Negocio creado';
-  const createLines = assigned ? [`Broker / asesor asignado: ${assigned.name}`] : undefined;
+  const projectLabel = data.projectId ? (INVENTORY_PROJECT_NAMES[data.projectId] ?? data.projectId) : '';
+  const createLinesList = [
+    ...(projectLabel ? [`Proyecto: ${projectLabel}`] : []),
+    ...(assigned ? [`Broker / asesor asignado: ${assigned.name}`] : []),
+  ];
+  const createLines = createLinesList.length ? createLinesList : undefined;
   batch.set(dealActivityRef(data.companyId, data.leadId), dealActivityDoc({
     companyId: data.companyId,
     leadId: data.leadId,
@@ -387,12 +401,21 @@ export const saveDealBuyers = onCall({ region: 'us-central1', timeoutSeconds: 30
     });
 
     const buyers = ids.map((clientId, i) => ({ clientId, order: i + 1 }));
+    const { documents: nextDocuments, superseded: supersededDocs } = supersedeUnsignedDrafts(
+      deal.documents ?? [],
+      'Actualización de compradores',
+      now,
+    );
     tx.update(dealRef, {
       buyers,
+      ...(supersededDocs.length ? { documents: nextDocuments } : {}),
       status: draftStatusFor({ ...deal, buyers }),
       buyerNames: data.buyers.map((b) => `${b.firstNames} ${b.lastNames}`.trim()),
       updatedAt: now,
     });
+    if (supersededDocs.length) {
+      auditLines.push(`Borradores sin firmar marcados como vencidos (${supersededDocs.length}): vuelve a generar el contrato antes de firmar.`);
+    }
 
     const primary = data.buyers[0];
     const primaryFullName = `${primary.firstNames} ${primary.lastNames}`.trim();
@@ -524,7 +547,7 @@ function safeAttachmentName(name: string): string {
 }
 
 export const uploadDealAttachment = onCall(
-  { region: 'us-central1', timeoutSeconds: 60, memory: '512MiB' },
+  { region: 'us-central1', timeoutSeconds: 120, memory: '512MiB' },
   async (request) => {
     const ctx = requireAuth(request);
     requireRole(ctx, WRITE_ROLES);
@@ -700,7 +723,7 @@ const CancelDealSchema = z.object({
   reason:    z.string().trim().min(3).max(500),
 });
 
-export const cancelDeal = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+export const cancelDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
   const data = parseInput(CancelDealSchema, request.data, 'anular el negocio');
@@ -857,7 +880,7 @@ const ReassignDealAdvisorSchema = z.object({
 });
 
 /** Reasigna el asesor responsable de un negocio (solo administración). */
-export const reassignDealAdvisor = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+export const reassignDealAdvisor = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, ADMIN_ROLES);
   const data = parseInput(ReassignDealAdvisorSchema, request.data, 'reasignar el asesor del negocio');
@@ -924,4 +947,75 @@ export const reassignDealAdvisor = onCall({ region: 'us-central1', timeoutSecond
 
   logger.info('[Deals] Asesor reasignado', { companyId: data.companyId, dealId: deal.id, from: deal.advisorId, to: data.advisorId });
   return { ok: true as const, advisorName: nextAdvisorName };
+});
+
+const BenefitExemptionSchema = z.object({
+  companyId: z.string().min(1),
+  dealId:    z.string().min(1),
+  waived:    z.boolean(),
+  reason:    z.string().trim().max(160).optional(),
+});
+
+/**
+ * Permite a administración definir si el bono/descuento del negocio requiere o no
+ * archivo de autorización (p. ej. bonos de evento o campaña como Black Friday).
+ */
+export const setDealBenefitExemption = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+  const ctx = requireAuth(request);
+  requireRole(ctx, ADMIN_ROLES);
+  const data = parseInput(BenefitExemptionSchema, request.data, 'actualizar requisito de soporte del bono');
+  assertCompany(ctx, data.companyId);
+
+  const { ref, deal } = await loadDeal(ctx, data.companyId, data.dealId);
+  if (deal.status === 'anulado') {
+    throw new HttpsError('failed-precondition', 'No se puede actualizar un negocio anulado.');
+  }
+
+  const actor = await userDisplayName(data.companyId, ctx.uid);
+  const now = Timestamp.now();
+  const reason = data.reason?.trim() || 'Bono por evento / campaña';
+  const exemption: DealBenefitExemption | null = data.waived
+    ? {
+        waived: true,
+        reason,
+        updatedAt: now,
+        updatedBy: ctx.uid,
+        updatedByName: actor.name,
+      }
+    : null;
+
+  const title = data.waived
+    ? 'Bono exonerado de soporte (por evento)'
+    : 'Soporte de bono marcado como requerido';
+  const lines = data.waived ? [`Motivo: ${reason}`] : ['Se vuelve a solicitar archivo de autorización de bono.'];
+
+  const batch = db.batch();
+  batch.update(ref, { benefitExemption: exemption, updatedAt: now });
+  batch.set(dealActivityRef(data.companyId, deal.leadId), dealActivityDoc({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'benefit_exemption',
+    title,
+    lines,
+    createdAt: now,
+  }));
+  await batch.commit();
+  await syncDealActivityToLeadAndSmartHome({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'benefit_exemption',
+    title,
+    lines,
+    createdAt: now,
+  });
+
+  return {
+    benefitExemption: exemption ? { ...exemption, updatedAt: now.toMillis() } : null,
+  };
 });

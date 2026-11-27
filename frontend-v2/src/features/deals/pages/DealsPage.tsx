@@ -16,7 +16,7 @@ import {
   type DealSummary,
 } from '../services/deals.service';
 import { isAttachmentFromOtherLot } from '../utils/documentLot';
-import { referralName } from '../utils/paymentPlan';
+import { computeSeparationProgress, referralName } from '../utils/paymentPlan';
 import { listSmartHomeSales, syncSmartHomeSalesNow, type InventoryOnlySale, type SmartHomeSale } from '../services/smarthomeSales.service';
 import { NewDealByPhoneModal } from '../components/NewDealByPhoneModal';
 import { SmartHomeSalesPanel } from '../components/SmartHomeSalesPanel';
@@ -83,26 +83,29 @@ export function supportStats(deal: DealSummary) {
   const currentPayments = attachments.filter((a) => a.category === 'separation_payment' && !isAttachmentFromOtherLot(a, deal));
   const paymentProofs = currentPayments.length;
   const separationPaid = currentPayments.reduce((sum, a) => sum + (a.paymentAmount ?? 0), 0);
-  const separationRequired =
-    deal.plan?.simple?.separationTotal
-    ?? deal.plan?.rows.filter((row) => row.kind === 'separacion').reduce((sum, row) => sum + row.amount * row.count, 0)
-    ?? 0;
+  const separationProgress = computeSeparationProgress(deal.plan, separationPaid, paymentProofs);
+  const separationRequired = separationProgress.requiredTotal;
+  const separationRemaining = separationProgress.remainingTotal;
+  const separationOverpaid = separationProgress.overpaidTotal;
   const authorization = attachments.some((a) => a.category === 'benefit_authorization');
+  const benefitWaived = Boolean(deal.benefitExemption?.waived);
   const referral = attachments.some((a) => a.category === 'referral_evidence');
-  const separationPayments = deal.plan?.simple?.separationPayments?.length
-    ?? deal.plan?.rows.filter((row) => row.kind === 'separacion').reduce((sum, row) => sum + row.count, 0)
-    ?? 0;
+  const separationPayments = separationProgress.installments.length;
   const buyersOk = deal.buyers.length > 0 && buyerDocs >= deal.buyers.length;
-  const benefitOk = !deal.plan?.benefit || authorization;
+  const benefitOk = !deal.plan?.benefit || authorization || benefitWaived;
   const referralOk = !referralName(deal.plan?.referredBy) || referral;
-  const paymentOk = separationPayments === 0 || (paymentProofs >= separationPayments && separationPaid >= separationRequired);
+  const paymentOk = separationProgress.complete;
   const allOk = buyersOk && benefitOk && referralOk && paymentOk;
   return {
     buyerDocs,
     paymentProofs,
     separationPaid,
     separationRequired,
+    separationRemaining,
+    separationOverpaid,
+    separationProgress,
     authorization,
+    benefitWaived,
     referral,
     separationPayments,
     buyersOk,
@@ -122,9 +125,7 @@ export function missingSupportsSummary(deal: DealSummary): string[] {
   if (!s.referralOk) missing.push('Evidencia del referido');
   if (!s.paymentOk) {
     missing.push(
-      s.separationPaid < s.separationRequired
-        ? `Soporte de separación (${money(s.separationPaid)} / ${money(s.separationRequired)})`
-        : `Comprobantes de separación (${s.paymentProofs}/${s.separationPayments})`,
+      `Separación pendiente: faltan ${money(s.separationRemaining)} (${money(s.separationPaid)} / ${money(s.separationRequired)})`,
     );
   }
   return missing;
@@ -220,12 +221,13 @@ export function DealsPage() {
     return true;
   }), [shInventoryOnly, selectedProjectConfig, selectedSector]);
   const scopedDeals = useMemo(() => {
-    if (isNoLotView) return deals.filter((deal) => !deal.lot);
+    if (isNoLotView) return deals.filter((deal) => !deal.lot && !deal.projectId);
     if (!selectedProjectConfig) return deals;
     return deals.filter((deal) => {
-      if (!deal.lot || !selectedProjectConfig.projectIds.includes(deal.lot.projectId)) return false;
+      const pid = deal.lot?.projectId ?? deal.projectId;
+      if (!pid || !selectedProjectConfig.projectIds.includes(pid)) return false;
       if (selectedProjectConfig.key === 'laguna-mar' && selectedSector && selectedSector !== 'all') {
-        return deal.lot.sector.trim().toUpperCase() === selectedSector;
+        return deal.lot?.sector.trim().toUpperCase() === selectedSector;
       }
       return true;
     });
@@ -262,7 +264,6 @@ export function DealsPage() {
 
   const active = scopedDeals.filter((deal) => deal.status !== 'anulado').length;
   const complete = scopedDeals.filter((deal) => deal.status === 'promesa_firmada').length;
-  const totalValue = scopedDeals.filter((deal) => deal.status !== 'anulado').reduce((sum, deal) => sum + dealNetValue(deal), 0);
 
   const exportCsv = () => {
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -273,7 +274,7 @@ export function DealsPage() {
       deal.buyerNames?.join(' / ') || deal.leadName || '',
       deal.buyerProfiles.map((b) => `${b.identificationKind} ${b.identificationNumber}`).join(' / '),
       deal.advisorName || '',
-      projectName(deal.lot?.projectId),
+      projectName(deal.lot?.projectId ?? deal.projectId),
       deal.lot?.sector || '',
       deal.lot?.lotNumber || '',
       deal.lot?.lotCode || '',
@@ -326,7 +327,7 @@ export function DealsPage() {
   }
 
   if (selectedProject === 'laguna-mar' && selectedSector === null) {
-    const lagunaDeals = deals.filter((deal) => deal.lot?.projectId === 'laguna-mar');
+    const lagunaDeals = deals.filter((deal) => (deal.lot?.projectId ?? deal.projectId) === 'laguna-mar');
     const lagunaSales = shEnabled ? shSales.filter((sale) => sale.crmProjectId === 'laguna-mar') : null;
     return <LagunaSectorSelection deals={lagunaDeals} sales={lagunaSales} onBack={() => setSelectedProject(null)} onSelect={(sector) => setSelectedSector(sector)} />;
   }
@@ -414,11 +415,10 @@ export function DealsPage() {
             )}
           </>
         ) : (<>
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Metric icon={Handshake} label="Negocios" value={String(scopedDeals.length)} />
           <Metric icon={FileCheck2} label="Activos" value={String(active)} />
           <Metric icon={CheckCircle2} label="Promesas firmadas" value={String(complete)} />
-          <Metric icon={BadgeDollarSign} label="Valor activo neto" value={money(totalValue)} />
         </section>
 
         <section className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:flex sm:flex-wrap">
@@ -466,7 +466,7 @@ export function DealsPage() {
                   <div className="mt-3 grid grid-cols-1 gap-2 text-xs min-[380px]:grid-cols-[minmax(0,1.5fr)_minmax(0,0.85fr)]">
                     <div className="min-w-0 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
                       <p className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-emerald-400"><MapPin size={11} className="shrink-0" /> Proyecto y lote</p>
-                      <p className="mt-1 truncate text-base font-extrabold text-zinc-100">{projectName(deal.lot?.projectId)}</p>
+                      <p className="mt-1 truncate text-base font-extrabold text-zinc-100">{projectName(deal.lot?.projectId ?? deal.projectId)}</p>
                       <p className="mt-0.5 break-words text-sm font-semibold text-emerald-300">{deal.lot ? `${deal.lot.sector} · Lote ${deal.lot.lotNumber}${deal.lot.lotCode ? ` · Cód. ${deal.lot.lotCode}` : ''}` : 'Sin lote seleccionado'}</p>
                       {deal.lot && <p className="mt-1 text-[10px] text-zinc-500">{deal.lot.areaM2.toLocaleString('es-CO', { maximumFractionDigits: 2 })} m²{deal.lot.corner ? ' · Esquinero' : ''}</p>}
                     </div>
@@ -474,9 +474,21 @@ export function DealsPage() {
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5 text-[10px]">
                     <SupportPill ok={stats.buyersOk} label={`Cédulas ${stats.buyerDocs}/${deal.buyers.length}`} />
-                    {Boolean(deal.plan?.benefit) && <SupportPill ok={stats.benefitOk} label="Autorización bono" />}
+                    {Boolean(deal.plan?.benefit) && (
+                      <SupportPill
+                        ok={stats.benefitOk}
+                        label={stats.benefitWaived && !stats.authorization ? 'Bono (no requiere)' : 'Autorización bono'}
+                      />
+                    )}
                     {Boolean(referralName(deal.plan?.referredBy)) && <SupportPill ok={stats.referralOk} label="Referido" />}
-                    {stats.separationPayments > 0 && <SupportPill ok={stats.paymentOk} label={`Separaciones ${stats.paymentProofs}/${stats.separationPayments}`} />}
+                    {stats.separationRequired > 0 && (
+                      <SupportPill
+                        ok={stats.paymentOk}
+                        label={stats.paymentOk
+                          ? `Separación ${money(stats.separationPaid)}`
+                          : `Separación ${money(stats.separationPaid)}/${money(stats.separationRequired)}`}
+                      />
+                    )}
                     <span className="rounded-full border border-zinc-700 px-2 py-1 text-zinc-400"><Paperclip size={10} className="mr-1 inline" />{deal.attachments?.length ?? 0} soportes</span>
                   </div>
                 </button>
@@ -513,7 +525,7 @@ function ProjectSelection({ deals, sales, available, loading, error, onRefresh, 
   onSelect: (project: ProjectCatalogItem) => void;
   onSelectNoLot: () => void;
 }) {
-  const noLotDeals = deals.filter((deal) => !deal.lot);
+  const noLotDeals = deals.filter((deal) => !deal.lot && !deal.projectId);
   const noLotActive = noLotDeals.filter((deal) => deal.status !== 'anulado').length;
   return (
     <div className="deal-touch h-full overflow-y-auto overflow-x-hidden bg-zinc-950 p-4 md:p-6">
@@ -534,7 +546,10 @@ function ProjectSelection({ deals, sales, available, loading, error, onRefresh, 
         {loading ? <div className="flex justify-center py-20"><Loader2 className="animate-spin text-emerald-400" /></div> : (
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {PROJECT_CATALOG.map((project) => {
-              const rows = deals.filter((deal) => deal.lot && project.projectIds.includes(deal.lot.projectId));
+              const rows = deals.filter((deal) => {
+                const pid = deal.lot?.projectId ?? deal.projectId;
+                return Boolean(pid && project.projectIds.includes(pid));
+              });
               const active = rows.filter((deal) => deal.status !== 'anulado').length;
               const sold = sales?.filter((sale) => sale.crmProjectId === project.key && !sale.ignored) ?? null;
               const free = available ? project.projectIds.reduce((sum, id) => sum + (available[id] ?? 0), 0) : null;

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -44,6 +44,7 @@ import {
   listDealActivity,
   reassignDealAdvisor,
   saveDealDocument,
+  setDealBenefitExemption,
   uploadDealAttachment,
   type DealActivityEntry,
   type DealAttachment,
@@ -52,7 +53,7 @@ import {
   type DealSummary,
 } from '../services/deals.service';
 import { isCurrentDocument, latestCurrentDocument, lotLabel } from '../utils/documentLot';
-import { referralName } from '../utils/paymentPlan';
+import { formatDMY, referralName } from '../utils/paymentPlan';
 import { DealSignatureStatus } from '../components/DealSignatureStatus';
 import { DealDocumentPreview } from '../components/DealDocumentPreview';
 import { DealPlanModal } from '../components/DealPlanModal';
@@ -74,6 +75,7 @@ import {
 export function DealDetailPage() {
   const { dealId } = useParams<{ dealId: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { companyId, role, platformAdmin, user } = useAuth();
   const isAdmin = platformAdmin || isAdminRole(role);
   const readOnly = !platformAdmin && isViewerRole(role);
@@ -82,7 +84,19 @@ export function DealDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<'negocio' | 'contratos' | 'soportes' | 'bitacora'>('negocio');
+  const initialTab = (() => {
+    const t = searchParams.get('tab');
+    return t === 'contratos' || t === 'soportes' || t === 'bitacora' ? t : 'negocio';
+  })();
+  const [tab, setTabState] = useState<'negocio' | 'contratos' | 'soportes' | 'bitacora'>(initialTab);
+  const setTab = (next: 'negocio' | 'contratos' | 'soportes' | 'bitacora') => {
+    setTabState(next);
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === 'negocio') nextParams.delete('tab');
+    else nextParams.set('tab', next);
+    setSearchParams(nextParams, { replace: true });
+  };
+  const uploadCardRef = useRef<HTMLDivElement | null>(null);
   const [planning, setPlanning] = useState(false);
   const [editingBuyers, setEditingBuyers] = useState(false);
   const [showSalesReport, setShowSalesReport] = useState(false);
@@ -120,6 +134,9 @@ export function DealDetailPage() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [downloadingDocument, setDownloadingDocument] = useState<string | null>(null);
+  const [waivingBenefit, setWaivingBenefit] = useState(false);
+  const [benefitReason, setBenefitReason] = useState('');
+  const [busyBenefitExemption, setBusyBenefitExemption] = useState(false);
 
   const loadDealData = async () => {
     if (!companyId || !dealId) return;
@@ -265,9 +282,9 @@ export function DealDetailPage() {
     setGeneratingDoc(kind);
     setError(null);
     try {
-      const res = await generateDealDocument(companyId, deal.id, kind);
-      await handleRefresh();
-      const pdf = await fetchDealDocumentPdf(companyId, deal.id, kind, res.version);
+      const res = await generateDealDocument(companyId, deal.id, kind, true);
+      const pdfPromise = res.pdf ? Promise.resolve(res.pdf) : fetchDealDocumentPdf(companyId, deal.id, kind, res.version);
+      const [, pdf] = await Promise.all([handleRefresh(), pdfPromise]);
       setPreview({
         title: `${kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v${res.version}`,
         kind,
@@ -532,7 +549,7 @@ export function DealDetailPage() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                    <MapPin size={10} /> {projectName(deal.lot?.projectId)}
+                    <MapPin size={10} /> {projectName(deal.lot?.projectId ?? deal.projectId)}
                   </span>
                   {deal.lot?.corner && (
                     <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
@@ -1129,12 +1146,25 @@ export function DealDetailPage() {
                     ok={stats.buyersOk}
                     text={`Documentos compradores: ${stats.buyerDocs}/${deal.buyers.length}`}
                   />
-                  {Boolean(deal.plan?.benefit) && <Checklist ok={stats.benefitOk} text="Autorización de bono/descuento" />}
+                  {Boolean(deal.plan?.benefit) && (
+                    <Checklist
+                      ok={stats.benefitOk}
+                      text={
+                        stats.benefitWaived && !stats.authorization
+                          ? `Bono/descuento: no requiere (${deal.benefitExemption?.reason || 'Por evento'})`
+                          : 'Autorización de bono/descuento'
+                      }
+                    />
+                  )}
                   {Boolean(referralName(deal.plan?.referredBy)) && <Checklist ok={stats.referralOk} text="Evidencia del referido" />}
-                  {stats.separationPayments > 0 && (
+                  {stats.separationRequired > 0 && (
                     <Checklist
                       ok={stats.paymentOk}
-                      text={`Soportes de separación: ${stats.paymentProofs}/${stats.separationPayments} (${money(stats.separationPaid)} / ${money(stats.separationRequired)})`}
+                      text={
+                        stats.paymentOk
+                          ? `Separación: ${money(stats.separationPaid)} / ${money(stats.separationRequired)} (${stats.paymentProofs} soporte${stats.paymentProofs === 1 ? '' : 's'})${stats.separationOverpaid > 0 ? ` · +${money(stats.separationOverpaid)} excedente` : ''}`
+                          : `Separación: ${money(stats.separationPaid)} / ${money(stats.separationRequired)} (faltan ${money(stats.separationRemaining)})`
+                      }
                     />
                   )}
                 </div>
@@ -1189,7 +1219,7 @@ export function DealDetailPage() {
                         className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-500 transition disabled:opacity-50"
                       >
                         {generatingDoc === 'preventa' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                        {hasPreventa ? 'Generar preventa de nuevo' : 'Generar preventa'}
+                        {generatingDoc === 'preventa' ? 'Generando preventa y PDF…' : hasPreventa ? 'Generar preventa de nuevo' : 'Generar preventa'}
                       </button>
                       {hasPreventa ? (
                         <button
@@ -1199,7 +1229,7 @@ export function DealDetailPage() {
                           className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition disabled:opacity-50"
                         >
                           {generatingDoc === 'promesa' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                          Generar promesa
+                          {generatingDoc === 'promesa' ? 'Generando promesa y PDF…' : 'Generar promesa'}
                         </button>
                       ) : (
                         <div className="flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-500 text-center">
@@ -1356,11 +1386,78 @@ export function DealDetailPage() {
         )}
 
         {/* TAB 3: SOPORTES */}
-        {tab === 'soportes' && (
+        {tab === 'soportes' && (() => {
+          const sepProgress = stats.separationProgress;
+          const nextPendingQuota = sepProgress.installments.find((q) => q.remainingForQuota > 0);
+          const pct = sepProgress.requiredTotal > 0
+            ? Math.min(100, Math.round((sepProgress.paidTotal / sepProgress.requiredTotal) * 100))
+            : 0;
+          const parsedAmount = Number(paymentAmount.replace(/\D/g, ''));
+
+          const handleSelectCategory = (nextCat: DealAttachmentCategory) => {
+            setCategory(nextCat);
+            if (nextCat === 'separation_payment' && !paymentAmount && !paymentDate && nextPendingQuota) {
+              setPaymentAmount(String(nextPendingQuota.remainingForQuota));
+              setPaymentDate(nextPendingQuota.date);
+            }
+          };
+
+          const sortedBuyers = [...deal.buyers].sort((a, b) => a.order - b.order);
+          const buyerAttachmentsMap = new Map<string, DealAttachment[]>();
+          for (const att of attachments) {
+            if (att.category === 'buyer_identification' && att.buyerClientId) {
+              const list = buyerAttachmentsMap.get(att.buyerClientId) ?? [];
+              list.push(att);
+              buyerAttachmentsMap.set(att.buyerClientId, list);
+            }
+          }
+          const missingBuyersCount = Math.max(0, sortedBuyers.length - stats.buyerDocs);
+          const refLabel = referralName(activePlan?.referredBy);
+          const hasBenefitRequirement = Boolean(activePlan?.benefit);
+          const hasReferralRequirement = Boolean(refLabel);
+
+          const prefillSeparationQuota = (amount: number, date: string) => {
+            setError(null);
+            setCategory('separation_payment');
+            setPaymentAmount(String(amount));
+            setPaymentDate(date);
+            uploadCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          };
+
+          const prefillBuyerIdentification = (clientId: string) => {
+            setError(null);
+            setCategory('buyer_identification');
+            setBuyerClientId(clientId);
+            uploadCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          };
+
+          const prefillOtherCategory = (nextCat: DealAttachmentCategory) => {
+            setError(null);
+            setCategory(nextCat);
+            uploadCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          };
+
+          const handleBenefitExemption = async (waived: boolean, reasonText?: string) => {
+            if (!companyId) return;
+            setBusyBenefitExemption(true);
+            setError(null);
+            try {
+              const exemption = await setDealBenefitExemption(companyId, deal.id, waived, reasonText);
+              setDeal((prev) => (prev ? { ...prev, benefitExemption: exemption, updatedAt: Date.now() } : prev));
+              setWaivingBenefit(false);
+              setBenefitReason('');
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'No se pudo actualizar el requisito del bono.');
+            } finally {
+              setBusyBenefitExemption(false);
+            }
+          };
+
+          return (
           <div className="lg:grid lg:grid-cols-12 lg:gap-6 items-start space-y-5 lg:space-y-0">
             {/* COLUMNA IZQUIERDA: FORMULARIO STICKY PARA AGREGAR SOPORTE */}
             {!readOnly && (
-            <div className="lg:col-span-5 xl:col-span-5 lg:sticky lg:top-4 space-y-5">
+            <div ref={uploadCardRef} className="lg:col-span-5 xl:col-span-5 lg:sticky lg:top-4 space-y-5">
               <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 shadow-lg backdrop-blur-sm">
                 <div className="flex items-center gap-2 pb-3 border-b border-zinc-800">
                   <div className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-400">
@@ -1382,7 +1479,7 @@ export function DealDetailPage() {
                     </label>
                     <select
                       value={category}
-                      onChange={(e) => setCategory(e.target.value as DealAttachmentCategory)}
+                      onChange={(e) => handleSelectCategory(e.target.value as DealAttachmentCategory)}
                       className="h-10 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
                     >
                       {Object.entries(CATEGORY_LABELS).map(([val, lab]) => (
@@ -1415,29 +1512,38 @@ export function DealDetailPage() {
                   )}
 
                   {category === 'separation_payment' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
-                          Valor pagado
-                        </label>
-                        <input
-                          value={paymentAmount}
-                          onChange={(e) => setPaymentAmount(e.target.value)}
-                          placeholder="Ej: 3000000"
-                          className="h-10 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
-                        />
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
+                            Valor pagado
+                          </label>
+                          <input
+                            value={paymentAmount}
+                            onChange={(e) => setPaymentAmount(e.target.value)}
+                            placeholder="Ej: 3500000"
+                            inputMode="numeric"
+                            className="h-10 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
+                          />
+                          {parsedAmount > 0 && (
+                            <p className="mt-1 text-[10px] font-semibold text-emerald-400">{money(parsedAmount)}</p>
+                          )}
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
+                            Fecha de pago
+                          </label>
+                          <input
+                            type="date"
+                            value={paymentDate}
+                            onChange={(e) => setPaymentDate(e.target.value)}
+                            className="h-10 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
-                          Fecha de pago
-                        </label>
-                        <input
-                          type="date"
-                          value={paymentDate}
-                          onChange={(e) => setPaymentDate(e.target.value)}
-                          className="h-10 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
-                        />
-                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        Registra el valor y fecha reales del comprobante. Puedes subir 1, 2 o más abonos y el saldo pendiente se ajusta automáticamente.
+                      </p>
                     </div>
                   )}
 
@@ -1474,7 +1580,7 @@ export function DealDetailPage() {
                       !file ||
                       busy ||
                       (category === 'buyer_identification' && !buyerClientId) ||
-                      (category === 'separation_payment' && (!(Number(paymentAmount.replace(/\D/g, '')) > 0) || !paymentDate))
+                      (category === 'separation_payment' && (!(parsedAmount > 0) || !paymentDate))
                     }
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40 transition shadow-lg shadow-emerald-950/40"
                   >
@@ -1486,8 +1592,317 @@ export function DealDetailPage() {
             </div>
             )}
 
-            {/* COLUMNA DERECHA: LISTADO DE SOPORTES CARGADOS */}
+            {/* COLUMNA DERECHA: CÉDULAS + SEPARACIONES + OTROS REQUERIDOS + LISTADO DE SOPORTES */}
             <div className={readOnly ? 'lg:col-span-12 space-y-5' : 'lg:col-span-7 xl:col-span-7 space-y-5'}>
+              {/* CÉDULAS DE LOS COMPRADORES */}
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 shadow-lg space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+                  <div>
+                    <h3 className="text-sm font-bold text-zinc-200">Cédulas de los compradores</h3>
+                    <p className="text-[11px] text-zinc-400">
+                      {sortedBuyers.length > 0
+                        ? `${stats.buyerDocs} de ${sortedBuyers.length} comprador(es) con documento cargado`
+                        : 'Aún no hay compradores registrados en este negocio'}
+                    </p>
+                  </div>
+                  {sortedBuyers.length > 0 && (
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                        stats.buyersOk
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {stats.buyersOk
+                        ? 'Cédulas completas'
+                        : `Falta${missingBuyersCount === 1 ? '' : 'n'} ${missingBuyersCount} cédula${missingBuyersCount === 1 ? '' : 's'}`}
+                    </span>
+                  )}
+                </div>
+
+                {sortedBuyers.length > 0 ? (
+                  <div className="space-y-2">
+                    {sortedBuyers.map((buyer) => {
+                      const buyerName = deal.buyerNames?.[buyer.order - 1] || `Comprador ${buyer.order}`;
+                      const docsForBuyer = buyerAttachmentsMap.get(buyer.clientId) ?? [];
+                      const uploaded = docsForBuyer.length > 0;
+                      return (
+                        <div
+                          key={buyer.clientId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-zinc-200">Comprador {buyer.order}</span>
+                              <span className="font-semibold text-zinc-300 truncate">{buyerName}</span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-zinc-500 truncate">
+                              {uploaded
+                                ? `Cargada (${docsForBuyer.map((d) => d.fileName).join(', ')})`
+                                : 'Pendiente por cargar cédula / documento'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                uploaded
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                              }`}
+                            >
+                              {uploaded ? 'Cargada' : 'Pendiente'}
+                            </span>
+                            {!readOnly && !uploaded && (
+                              <button
+                                type="button"
+                                onClick={() => prefillBuyerIdentification(buyer.clientId)}
+                                className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+                              >
+                                Cargar cédula
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  canEditBuyers && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingBuyers(true)}
+                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                    >
+                      Registrar compradores
+                    </button>
+                  )
+                )}
+              </section>
+
+              {sepProgress.requiredTotal > 0 ? (
+                <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 shadow-lg space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+                    <div>
+                      <h3 className="text-sm font-bold text-zinc-200">Pagos de separación pactados</h3>
+                      <p className="text-[11px] text-zinc-400">
+                        Abonado {money(sepProgress.paidTotal)} de {money(sepProgress.requiredTotal)} · {sepProgress.proofCount} comprobante(s)
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                        sepProgress.complete
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {sepProgress.complete
+                        ? (sepProgress.overpaidTotal > 0 ? `Completa (+${money(sepProgress.overpaidTotal)})` : 'Separación completa')
+                        : `Faltan ${money(sepProgress.remainingTotal)}`}
+                    </span>
+                  </div>
+
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className={`h-full transition-all ${sepProgress.complete ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    {sepProgress.installments.map((quota) => (
+                      <div
+                        key={`${quota.index}-${quota.date}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-zinc-200">Separación {quota.index}</span>
+                            <span className="text-zinc-300 font-semibold">{money(quota.amount)}</span>
+                            <span className="text-[11px] text-zinc-400">· Vence {formatDMY(quota.date)}</span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-zinc-500">
+                            {quota.status === 'covered'
+                              ? 'Cubierta con los abonos registrados'
+                              : quota.status === 'partial'
+                                ? `Abonado ${money(quota.paidToward)} · faltan ${money(quota.remainingForQuota)}`
+                                : 'Pendiente por cargar comprobante'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              quota.status === 'covered'
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                : quota.status === 'partial'
+                                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            }`}
+                          >
+                            {quota.status === 'covered' ? 'Cubierta' : quota.status === 'partial' ? 'Parcial' : 'Pendiente'}
+                          </span>
+                          {!readOnly && quota.remainingForQuota > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => prefillSeparationQuota(quota.remainingForQuota, quota.date)}
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+                            >
+                              Cargar soporte
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <section className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-zinc-200">Sin plan de separación definido todavía</p>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Por defecto la separación es de $ 7.000.000 en 2 pagos. Arma el plan para ver las cuotas aquí y activar los recordatorios de vencimiento.
+                    </p>
+                  </div>
+                  {editable && deal.lot && (
+                    <button
+                      type="button"
+                      onClick={() => setPlanning(true)}
+                      className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                    >
+                      Armar plan
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {(hasBenefitRequirement || hasReferralRequirement) && (
+                <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 shadow-lg space-y-2.5">
+                  <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
+                    <h3 className="text-sm font-bold text-zinc-200">Otros soportes requeridos</h3>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                        (!hasBenefitRequirement || stats.benefitOk) && (!hasReferralRequirement || stats.referralOk)
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {(!hasBenefitRequirement || stats.benefitOk) && (!hasReferralRequirement || stats.referralOk) ? 'Completos' : 'Pendientes'}
+                    </span>
+                  </div>
+                  {hasBenefitRequirement && (
+                    <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-zinc-200">Autorización de bono o descuento</p>
+                          <p className="text-[11px] text-zinc-500">
+                            Valor aplicado: {money(activePlan?.benefit ?? 0)}
+                            {stats.benefitWaived && !stats.authorization && (
+                              <span className="text-emerald-300/90">
+                                {` · No requiere archivo (${deal.benefitExemption?.reason || 'Por evento'})`}
+                                {deal.benefitExemption?.updatedByName ? ` · ${deal.benefitExemption.updatedByName}` : ''}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              stats.benefitOk
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            }`}
+                          >
+                            {stats.authorization ? 'Cargada' : stats.benefitWaived ? 'No requiere' : 'Pendiente'}
+                          </span>
+                          {!readOnly && !stats.authorization && !stats.benefitWaived && (
+                            <button
+                              type="button"
+                              onClick={() => prefillOtherCategory('benefit_authorization')}
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+                            >
+                              Cargar soporte
+                            </button>
+                          )}
+                          {isAdmin && !readOnly && deal.status !== 'anulado' && !stats.authorization && (
+                            stats.benefitWaived ? (
+                              <button
+                                type="button"
+                                disabled={busyBenefitExemption}
+                                onClick={() => void handleBenefitExemption(false)}
+                                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50 transition"
+                              >
+                                {busyBenefitExemption ? 'Guardando…' : 'Exigir archivo'}
+                              </button>
+                            ) : !waivingBenefit && (
+                              <button
+                                type="button"
+                                onClick={() => { setWaivingBenefit(true); setBenefitReason('Bono por evento / campaña'); }}
+                                className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 transition"
+                              >
+                                No requiere (evento)
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+                      {isAdmin && !readOnly && waivingBenefit && !stats.authorization && !stats.benefitWaived && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-2">
+                          <input
+                            value={benefitReason}
+                            onChange={(e) => setBenefitReason(e.target.value)}
+                            placeholder="Ej: Black Friday, Feria, Campaña..."
+                            className="h-8 flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 text-xs text-zinc-200 focus:border-emerald-500 outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyBenefitExemption}
+                            onClick={() => void handleBenefitExemption(true, benefitReason)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {busyBenefitExemption ? 'Autorizando…' : 'Autorizar sin archivo'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyBenefitExemption}
+                            onClick={() => { setWaivingBenefit(false); setBenefitReason(''); }}
+                            className="px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {hasReferralRequirement && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-zinc-200">Evidencia del referido</p>
+                        <p className="text-[11px] text-zinc-500">Referido por: {refLabel}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            stats.referralOk
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                          }`}
+                        >
+                          {stats.referralOk ? 'Cargada' : 'Pendiente'}
+                        </span>
+                        {!readOnly && !stats.referralOk && (
+                          <button
+                            type="button"
+                            onClick={() => prefillOtherCategory('referral_evidence')}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+                          >
+                            Cargar soporte
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
               <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 shadow-lg">
                 <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
                   <div className="flex items-center gap-2">
@@ -1562,7 +1977,8 @@ export function DealDetailPage() {
               </section>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 4: BITÁCORA / HISTORIAL DEL NEGOCIO */}
         {tab === 'bitacora' && (

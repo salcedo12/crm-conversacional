@@ -68,7 +68,7 @@ const ReserveSchema = z.object({
 });
 
 /** Aparta el lote para el negocio (NEGOCIACION 24 h). Si el negocio tenía otro lote, lo libera. */
-export const reserveDealLot = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+export const reserveDealLot = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
   const data = parseInput(ReserveSchema, request.data, 'reservar el lote');
@@ -173,7 +173,7 @@ export const reserveDealLot = onCall({ region: 'us-central1', timeoutSeconds: 30
 const DealSchema = z.object({ companyId: z.string().min(1), dealId: z.string().min(1) });
 
 /** Devuelve el lote del negocio al inventario. */
-export const releaseDealLot = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+export const releaseDealLot = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
   const ctx = requireAuth(request);
   requireRole(ctx, WRITE_ROLES);
   const data = parseInput(DealSchema, request.data, 'liberar el lote');
