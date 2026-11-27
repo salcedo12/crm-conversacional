@@ -48,7 +48,7 @@ const PlanSchema = z.object({
     ordinaryCount:       z.number().int().min(0).max(240),
     ordinaryFirstDate:   civilDate,
     ordinaryMode:        z.enum(['automatico', 'rangos']).optional(),
-    ordinaryRanges:      z.array(z.object({ amount: money, fromDate: civilDate, toDate: civilDate })).max(60).optional(),
+    ordinaryRanges:      z.array(z.object({ amount: money, fromDate: civilDate, toDate: civilDate, auto: z.boolean().optional() })).max(60).optional(),
     extraordinary:       z.array(z.object({ amount: money, date: civilDate })).max(60),
   }).optional(),
   listPrice:  money.nullable().optional(),

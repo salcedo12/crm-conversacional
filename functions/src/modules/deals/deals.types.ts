@@ -95,7 +95,7 @@ export interface SimplePlanInputs {
   ordinaryCount:       number;
   ordinaryFirstDate:   string;
   ordinaryMode?:       'automatico' | 'rangos';
-  ordinaryRanges?:     Array<{ amount: number; fromDate: string; toDate: string }>;
+  ordinaryRanges?:     Array<{ amount: number; fromDate: string; toDate: string; auto?: boolean }>;
   extraordinary:       Array<{ amount: number; date: string }>;
 }
 

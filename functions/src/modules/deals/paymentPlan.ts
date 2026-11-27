@@ -174,6 +174,23 @@ export function computeEarnestMoney(price: number, percent = 30): number {
   return Math.round((price * percent) / 100);
 }
 
+export interface OrdinaryRange {
+  amount:   number;
+  fromDate: string;
+  toDate:   string;
+  /** Si es true, calcula y distribuye el saldo pendiente entre las cuotas del rango. */
+  auto?:    boolean;
+}
+
+export interface ResolvedOrdinaryRange {
+  count:       number;
+  baseAmount:  number;
+  firstAmount: number;
+  total:       number;
+  isAuto:      boolean;
+  rows:        PlanRow[];
+}
+
 export interface SimpleInputs {
   separationTotal:     number;
   separationCount:     number;
@@ -183,7 +200,7 @@ export interface SimpleInputs {
   ordinaryCount:       number;
   ordinaryFirstDate:   string;
   ordinaryMode?:       'automatico' | 'rangos';
-  ordinaryRanges?:     Array<{ amount: number; fromDate: string; toDate: string }>;
+  ordinaryRanges?:     OrdinaryRange[];
   extraordinary:       Array<{ amount: number; date: string }>;
 }
 
@@ -196,6 +213,66 @@ export function monthlyInstallmentCount(fromDate: string, toDate: string): numbe
     if (date > toDate) return 0;
   }
   return 0;
+}
+
+/** Saldo neto que debe cubrirse con cuotas ordinarias. */
+export function computeOrdinaryTarget(
+  inputs: Pick<SimpleInputs, 'separationTotal' | 'separationPayments' | 'extraordinary'>,
+  amounts: { landValue: number; benefit: number; severance: number },
+): number {
+  const separationTotal = inputs.separationPayments !== undefined
+    ? inputs.separationPayments.reduce((acc, payment) => acc + payment.amount, 0)
+    : inputs.separationTotal;
+  const extraTotal = inputs.extraordinary.reduce((acc, e) => acc + e.amount, 0);
+  return amounts.landValue - amounts.benefit - separationTotal - extraTotal - amounts.severance;
+}
+
+/** Resuelve cada rango ordinario; los rangos con `auto: true` reparten el saldo pendiente. */
+export function resolveOrdinaryRanges(
+  ranges: OrdinaryRange[],
+  ordinaryTotal: number,
+): ResolvedOrdinaryRange[] {
+  const counts = ranges.map((r) => monthlyInstallmentCount(r.fromDate, r.toDate));
+  const fixedTotal = ranges.reduce((acc, r, i) => (
+    !r.auto && counts[i] > 0 && r.amount > 0 ? acc + counts[i] * r.amount : acc
+  ), 0);
+  const remainingForAuto = Math.max(0, ordinaryTotal - fixedTotal);
+  const totalAutoCount = ranges.reduce((acc, r, i) => (
+    r.auto && counts[i] > 0 ? acc + counts[i] : acc
+  ), 0);
+
+  const base = totalAutoCount > 0 ? Math.floor(remainingForAuto / totalAutoCount) : 0;
+  const remainder = totalAutoCount > 0 ? remainingForAuto - base * totalAutoCount : 0;
+  let usedFirstAuto = false;
+
+  return ranges.map((range, i) => {
+    const count = counts[i];
+    const isAuto = Boolean(range.auto);
+    if (!isAuto) {
+      const total = count > 0 && range.amount > 0 ? count * range.amount : 0;
+      const rows: PlanRow[] = count > 0 && range.amount > 0
+        ? [{ kind: 'ordinaria', count, amount: range.amount, firstDate: range.fromDate }]
+        : [];
+      return { count, baseAmount: range.amount, firstAmount: range.amount, total, isAuto: false, rows };
+    }
+
+    if (count <= 0 || remainingForAuto <= 0 || totalAutoCount <= 0) {
+      return { count, baseAmount: 0, firstAmount: 0, total: 0, isAuto: true, rows: [] };
+    }
+
+    const isFirstAuto = !usedFirstAuto;
+    usedFirstAuto = true;
+    const firstAmount = isFirstAuto ? base + remainder : base;
+    const total = firstAmount + Math.max(0, count - 1) * base;
+    const rows: PlanRow[] = [];
+    if (count === 1 || firstAmount === base) {
+      if (firstAmount > 0) rows.push({ kind: 'ordinaria', count, amount: firstAmount, firstDate: range.fromDate });
+    } else {
+      if (firstAmount > 0) rows.push({ kind: 'ordinaria', count: 1, amount: firstAmount, firstDate: range.fromDate });
+      if (base > 0) rows.push({ kind: 'ordinaria', count: count - 1, amount: base, firstDate: addMonths(range.fromDate, 1) });
+    }
+    return { count, baseAmount: base, firstAmount, total, isAuto: true, rows };
+  });
 }
 
 /**
@@ -218,20 +295,13 @@ export function buildSimpleRows(
   } else if (inputs.separationTotal > 0 && inputs.separationCount > 0) {
     rows.push(...rowsForEvenSplit('separacion', inputs.separationTotal, inputs.separationCount, inputs.separationFirstDate));
   }
-  const separationTotal = separationPayments !== undefined
-    ? separationPayments.reduce((acc, payment) => acc + payment.amount, 0)
-    : inputs.separationTotal;
-  const extraTotal = inputs.extraordinary.reduce((acc, e) => acc + e.amount, 0);
   for (const e of inputs.extraordinary) {
     if (e.amount > 0) rows.push({ kind: 'extraordinaria', count: 1, amount: e.amount, firstDate: e.date });
   }
-  const ordinaryTotal = amounts.landValue - amounts.benefit - separationTotal - extraTotal - amounts.severance;
+  const ordinaryTotal = computeOrdinaryTarget(inputs, amounts);
   if (inputs.ordinaryMode === 'rangos') {
-    for (const range of inputs.ordinaryRanges ?? []) {
-      const count = monthlyInstallmentCount(range.fromDate, range.toDate);
-      if (range.amount > 0 && count > 0) {
-        rows.push({ kind: 'ordinaria', count, amount: range.amount, firstDate: range.fromDate });
-      }
+    for (const resolved of resolveOrdinaryRanges(inputs.ordinaryRanges ?? [], ordinaryTotal)) {
+      rows.push(...resolved.rows);
     }
   } else if (ordinaryTotal > 0 && inputs.ordinaryCount > 0) {
     rows.push(...rowsForEvenSplit('ordinaria', ordinaryTotal, inputs.ordinaryCount, inputs.ordinaryFirstDate));

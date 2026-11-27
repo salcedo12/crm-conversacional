@@ -15,6 +15,7 @@ import {
 import {
   addMonths,
   buildSimpleRows,
+  computeOrdinaryTarget,
   formatDMY,
   formatMonthYear,
   formatPesos,
@@ -26,10 +27,13 @@ import {
   parsePesos,
   rangeEndDate,
   referralName,
+  resolveOrdinaryRanges,
   splitIntoInstallments,
   summarizePlan,
   type InstallmentKind,
+  type OrdinaryRange,
   type PlanRow,
+  type ResolvedOrdinaryRange,
   type SimpleInputs,
 } from '../utils/paymentPlan';
 
@@ -494,6 +498,8 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
   const earnest = Math.round((landValue * earnestPercent) / 100);
   const byKind = (k: InstallmentKind) => groupInstallments(summary.installments.filter((i) => i.kind === k));
   const automaticOrdinaryRows = effectiveRows.filter((row) => row.kind === 'ordinaria');
+  const ordinaryTargetTotal = computeOrdinaryTarget(simple, amounts);
+  const resolvedOrdinaryRanges = resolveOrdinaryRanges(simple.ordinaryRanges ?? [], ordinaryTargetTotal);
   // Plazo de la lista de precios: todas las cuotas deben caber desde la primera ordinaria.
   const term = checkTerm(summary.installments, termMonths);
   const termEndMonth = term?.end.slice(0, 7);
@@ -1144,8 +1150,8 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
                   <InfoTip
                     text={
                       simple.ordinaryMode === 'rangos'
-                        ? 'En cada rango se crea una cuota mensual del valor indicado, incluyendo las fechas inicial y final.'
-                        : 'En modo Automáticas las cuotas se calculan con el saldo pendiente; en Por rangos defines bloques de meses con valor fijo.'
+                        ? 'En cada rango se crea una cuota mensual del valor indicado, incluyendo las fechas inicial y final. Los rangos en modo Auto distribuyen automáticamente el saldo pendiente.'
+                        : 'En modo Automáticas las cuotas se calculan con el saldo pendiente; en Por rangos defines bloques de meses con valor fijo o automático.'
                     }
                   />
                 </span>
@@ -1157,6 +1163,7 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
                       key={i}
                       index={i}
                       range={range}
+                      resolved={resolvedOrdinaryRanges[i]}
                       termEnd={term?.end}
                       isOutsideTerm={Boolean(term && range.toDate && isOutsideTerm(range.toDate))}
                       onChange={(patch) =>
@@ -1174,24 +1181,29 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
                     <AddButton
                       onClick={() => {
                         const ranges = simple.ordinaryRanges ?? [];
-                        const previous = ranges[ranges.length - 1];
                         const fromDate = nextRangeStartDate(ranges, simple.ordinaryFirstDate);
-                        setRanges([...ranges, { amount: previous?.amount ?? 0, fromDate, toDate: fromDate }]);
+                        setRanges([...ranges, { amount: 0, fromDate, toDate: fromDate, auto: true }]);
                       }}
                     >
                       Agregar rango ordinario
                     </AddButton>
                     {(simple.ordinaryRanges ?? []).length > 0 && (() => {
-                      const stats = (simple.ordinaryRanges ?? []).reduce(
-                        (acc, r) => {
-                          const c = monthlyInstallmentCount(r.fromDate, r.toDate);
-                          return { count: acc.count + c, amount: acc.amount + c * r.amount };
-                        },
+                      const stats = resolvedOrdinaryRanges.reduce(
+                        (acc, r) => ({ count: acc.count + r.count, amount: acc.amount + r.total }),
                         { count: 0, amount: 0 },
                       );
                       return (
                         <p className="text-[11px] text-zinc-400">
                           Total rangos: <span className="font-semibold text-zinc-200">{stats.count} cuota{stats.count === 1 ? '' : 's'}</span> · <span className="font-semibold text-emerald-300">{formatPesos(stats.amount)}</span>
+                          {summary.difference > 0 && (
+                            <span className="text-amber-300"> · Faltan {formatPesos(summary.difference)}</span>
+                          )}
+                          {summary.difference < 0 && (
+                            <span className="text-amber-300"> · Sobran {formatPesos(-summary.difference)}</span>
+                          )}
+                          {term && !term.outside.length && (
+                            <span className="text-zinc-500"> · Plazo hasta {formatMonthYear(term.end)}</span>
+                          )}
                         </p>
                       );
                     })()}
@@ -1808,20 +1820,25 @@ function RangeCountInput({ count, disabled, onChange }: {
 }
 
 /** Rango mensual de cuotas ordinarias: permite elegir N cuotas o editar fechas con cálculo automático. */
-function OrdinaryRangeRow({ index, range, termEnd, isOutsideTerm, onChange, onInvalidFrom, onInvalidTo, onRemove }: {
+function OrdinaryRangeRow({ index, range, resolved, termEnd, isOutsideTerm, onChange, onInvalidFrom, onInvalidTo, onRemove }: {
   index: number;
-  range: { amount: number; fromDate: string; toDate: string };
+  range: OrdinaryRange;
+  resolved: ResolvedOrdinaryRange;
   termEnd?: string;
   isOutsideTerm: boolean;
-  onChange: (patch: Partial<{ amount: number; fromDate: string; toDate: string }>) => void;
+  onChange: (patch: Partial<OrdinaryRange>) => void;
   onInvalidFrom: (bad: boolean) => void;
   onInvalidTo: (bad: boolean) => void;
   onRemove: () => void;
 }) {
   const [badFrom, setBadFrom] = useState(false);
   const [badTo, setBadTo] = useState(false);
-  const count = monthlyInstallmentCount(range.fromDate, range.toDate);
+  const isAuto = Boolean(range.auto);
+  const count = resolved?.count ?? monthlyInstallmentCount(range.fromDate, range.toDate);
   const validPair = isValidDate(range.fromDate) && isValidDate(range.toDate);
+  const displayAmount = isAuto ? (resolved?.baseAmount ?? 0) : range.amount;
+  const displayTotal = resolved?.total ?? (count * range.amount);
+  const hasSplitFirst = isAuto && count > 1 && resolved && resolved.firstAmount !== resolved.baseAmount;
 
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 sm:border-0 sm:bg-transparent sm:p-0">
@@ -1832,9 +1849,41 @@ function OrdinaryRangeRow({ index, range, termEnd, isOutsideTerm, onChange, onIn
         <RemoveButton label="Quitar rango de cuotas ordinarias" onClick={onRemove} />
       </div>
       <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1.15fr_0.55fr_1fr_1fr_auto]">
-        <Field label="Valor mensual" className="col-span-2 sm:col-span-1">
-          <MoneyInput value={range.amount} onChange={(amount) => onChange({ amount })} />
-        </Field>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <div className="mb-1 flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 sm:text-[10px]">
+              Valor mensual
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (isAuto) {
+                  onChange({ amount: displayAmount, auto: false });
+                } else {
+                  onChange({ amount: 0, auto: true });
+                }
+              }}
+              title={
+                isAuto
+                  ? 'Calculando automáticamente con el saldo pendiente. Pulsa para fijar este valor o escribe otro.'
+                  : 'Calcular automáticamente distribuyendo el saldo pendiente entre las cuotas de este rango'
+              }
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                isAuto
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                  : 'bg-zinc-800 text-zinc-400 hover:bg-emerald-500/15 hover:text-emerald-300'
+              }`}
+            >
+              <Calculator size={10} />
+              <span>{isAuto ? 'Auto' : 'Calcular saldo'}</span>
+            </button>
+          </div>
+          <MoneyInput
+            value={displayAmount}
+            className={isAuto ? '!border-emerald-500/50' : ''}
+            onChange={(amount) => onChange({ amount, auto: false })}
+          />
+        </div>
         <Field label="Cuotas">
           <RangeCountInput
             count={count}
@@ -1883,7 +1932,14 @@ function OrdinaryRangeRow({ index, range, termEnd, isOutsideTerm, onChange, onIn
           <span className="font-semibold text-zinc-200">{count} cuota{count === 1 ? '' : 's'}</span>
           {' · '}
           {count === 1 ? formatMonthYear(range.fromDate) : `${formatMonthYear(range.fromDate)} → ${formatMonthYear(range.toDate)}`}
-          {range.amount > 0 && <>{' · '}Total: <span className="font-medium text-emerald-300">{formatPesos(count * range.amount)}</span></>}
+          {hasSplitFirst && <>{' · '}la primera <span className="font-medium text-zinc-200">{formatPesos(resolved.firstAmount)}</span></>}
+          {displayTotal > 0 && (
+            <>
+              {' · '}Total: <span className="font-medium text-emerald-300">{formatPesos(displayTotal)}</span>
+              {isAuto && <span className="text-zinc-500"> · Auto (saldo pendiente)</span>}
+            </>
+          )}
+          {isAuto && displayTotal === 0 && <span className="text-zinc-500"> · Sin saldo pendiente por asignar</span>}
         </p>
       )}
       {!badFrom && !badTo && range.fromDate && range.toDate && validPair && range.toDate < range.fromDate && (
@@ -1984,12 +2040,12 @@ function Total({ label, value, strong = false }: { label: string; value: number;
 }
 
 /** Pesos con separador de miles mientras se escribe. */
-function MoneyInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function MoneyInput({ value, onChange, className = '' }: { value: number; onChange: (v: number) => void; className?: string }) {
   return (
     <div className="relative min-w-0">
       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-zinc-500 sm:left-2.5 sm:text-xs">$</span>
       <input
-        className={`${inputCls} pl-6 sm:pl-5`}
+        className={`${inputCls} pl-6 sm:pl-5 ${className}`}
         inputMode="numeric"
         enterKeyHint="next"
         value={value ? value.toLocaleString('es-CO').replace(/,/g, '.') : ''}

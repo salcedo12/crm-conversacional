@@ -248,6 +248,76 @@ test('buildSimpleRows permite ordinarias por rangos con valores diferentes', asy
   ]);
 });
 
+test('buildSimpleRows distribuye automáticamente el saldo pendiente en rangos ordinarios con auto: true', async () => {
+  const { buildSimpleRows } = await import('./paymentPlan');
+  const rows = buildSimpleRows(
+    {
+      separationTotal: 6_000_000,
+      separationCount: 1,
+      separationFirstDate: '2026-11-26',
+      ordinaryCount: 0,
+      ordinaryFirstDate: '2027-01-26',
+      ordinaryMode: 'rangos',
+      ordinaryRanges: [
+        { amount: 1_000_000, fromDate: '2027-01-26', toDate: '2027-11-26' }, // 11 cuotas = 11M
+        { amount: 0, fromDate: '2027-12-26', toDate: '2028-03-26', auto: true }, // 4 cuotas con saldo restante
+      ],
+      extraordinary: [
+        { amount: 10_000_000, date: '2028-01-26' },
+        { amount: 15_000_000, date: '2029-06-26' },
+      ],
+    },
+    { landValue: 126_577_141, benefit: 0, severance: 0 },
+  );
+
+  // Saldo restante para auto: 126.577.141 - 6M - 25M - 11M = 84.577.141 / 4 => 21.144.286 + 3 × 21.144.285
+  expect(rows).toEqual([
+    { kind: 'separacion', count: 1, amount: 6_000_000, firstDate: '2026-11-26' },
+    { kind: 'extraordinaria', count: 1, amount: 10_000_000, firstDate: '2028-01-26' },
+    { kind: 'extraordinaria', count: 1, amount: 15_000_000, firstDate: '2029-06-26' },
+    { kind: 'ordinaria', count: 11, amount: 1_000_000, firstDate: '2027-01-26' },
+    { kind: 'ordinaria', count: 1, amount: 21_144_286, firstDate: '2027-12-26' },
+    { kind: 'ordinaria', count: 3, amount: 21_144_285, firstDate: '2028-01-26' },
+  ]);
+
+  const summary = summarizePlan({
+    lotId: 'l',
+    mode: 'simple',
+    landValue: 126_577_141,
+    termMonths: 30,
+    benefit: 0,
+    severance: null,
+    rows,
+  });
+  expect(summary.difference).toBe(0);
+  expect(summary.issues).toEqual([]);
+});
+
+test('resolveOrdinaryRanges reparte el saldo entre múltiples rangos automáticos y soporta saldo cero', async () => {
+  const { resolveOrdinaryRanges } = await import('./paymentPlan');
+  const resolved = resolveOrdinaryRanges(
+    [
+      { amount: 1_000_000, fromDate: '2027-01-26', toDate: '2027-05-26' }, // 5M fijo
+      { amount: 0, fromDate: '2027-06-26', toDate: '2027-07-26', auto: true }, // 2 cuotas auto
+      { amount: 0, fromDate: '2027-08-26', toDate: '2027-10-26', auto: true }, // 3 cuotas auto
+    ],
+    15_000_002,
+  );
+  // Restan 10.000.002 entre 5 cuotas auto => base 2.000.000, primera 2.000.002
+  expect(resolved[0].total).toBe(5_000_000);
+  expect(resolved[1]).toMatchObject({ count: 2, baseAmount: 2_000_000, firstAmount: 2_000_002, total: 4_000_002 });
+  expect(resolved[2]).toMatchObject({ count: 3, baseAmount: 2_000_000, firstAmount: 2_000_000, total: 6_000_000 });
+
+  const zeroLeft = resolveOrdinaryRanges(
+    [
+      { amount: 10_000_000, fromDate: '2027-01-26', toDate: '2027-01-26' },
+      { amount: 0, fromDate: '2027-02-26', toDate: '2027-03-26', auto: true },
+    ],
+    10_000_000,
+  );
+  expect(zeroLeft[1]).toMatchObject({ count: 2, baseAmount: 0, firstAmount: 0, total: 0, rows: [] });
+});
+
 test('buildSimpleRows descuenta extraordinarias, cesantías y agrega el bono al final', async () => {
   const { buildSimpleRows } = await import('./paymentPlan');
   const plan: PaymentPlan = {
