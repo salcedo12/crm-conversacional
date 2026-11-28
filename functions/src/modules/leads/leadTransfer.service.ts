@@ -32,6 +32,82 @@ export interface ResolveLeadTransferResult {
   message?: string;
 }
 
+export type TransferRequestStatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
+
+export interface TransferRequestDocLike {
+  id: string;
+  data(): FirebaseFirestore.DocumentData;
+}
+
+export interface TransferRequestQueryLike<TDoc extends TransferRequestDocLike = TransferRequestDocLike> {
+  where(fieldPath: string, opStr: FirebaseFirestore.WhereFilterOp, value: unknown): TransferRequestQueryLike<TDoc>;
+  orderBy(fieldPath: string, directionStr?: FirebaseFirestore.OrderByDirection): TransferRequestQueryLike<TDoc>;
+  limit(limit: number): TransferRequestQueryLike<TDoc>;
+  get(): Promise<{ docs: TDoc[] }>;
+}
+
+const HISTORY_LIMIT = 100;
+
+function getCreatedAtMillis(doc: TransferRequestDocLike): number {
+  const createdAt = doc.data()?.createdAt;
+  return typeof createdAt?.toMillis === 'function' ? createdAt.toMillis() : 0;
+}
+
+function sortByCreatedAtDesc<TDoc extends TransferRequestDocLike>(docs: TDoc[]): TDoc[] {
+  return [...docs].sort((a, b) => getCreatedAtMillis(b) - getCreatedAtMillis(a));
+}
+
+/**
+ * Consulta las solicitudes de traslado evitando que el límite de historial (100)
+ * recorte solicitudes `pending` y sin requerir índices compuestos en Firestore.
+ */
+export async function queryLeadTransferRequestDocs<TDoc extends TransferRequestDocLike>(
+  col: TransferRequestQueryLike<TDoc>,
+  params: {
+    isAdmin: boolean;
+    uid: string;
+    status: TransferRequestStatusFilter;
+  }
+): Promise<TDoc[]> {
+  const { isAdmin, uid, status } = params;
+
+  if (!isAdmin) {
+    // Una sola igualdad (requesterId) usa el índice automático de campo único.
+    const snap = await col.where('requesterId', '==', uid).get();
+    const filtered = status === 'all'
+      ? snap.docs
+      : snap.docs.filter((doc) => doc.data()?.status === status);
+    const sorted = sortByCreatedAtDesc(filtered);
+    if (status === 'pending') return sorted;
+
+    const pending = sorted.filter((doc) => doc.data()?.status === 'pending');
+    const nonPending = sorted.filter((doc) => doc.data()?.status !== 'pending').slice(0, HISTORY_LIMIT);
+    return sortByCreatedAtDesc([...pending, ...nonPending]);
+  }
+
+  if (status === 'pending') {
+    const snap = await col.where('status', '==', 'pending').get();
+    return sortByCreatedAtDesc(snap.docs);
+  }
+
+  if (status === 'all') {
+    // Garantizar todas las pendientes + las 100 más recientes (índices automáticos simples).
+    const [pendingSnap, recentSnap] = await Promise.all([
+      col.where('status', '==', 'pending').get(),
+      col.orderBy('createdAt', 'desc').limit(HISTORY_LIMIT).get(),
+    ]);
+    const byId = new Map<string, TDoc>();
+    for (const doc of pendingSnap.docs) byId.set(doc.id, doc);
+    for (const doc of recentSnap.docs) {
+      if (!byId.has(doc.id)) byId.set(doc.id, doc);
+    }
+    return sortByCreatedAtDesc(Array.from(byId.values()));
+  }
+
+  const snap = await col.where('status', '==', status).limit(HISTORY_LIMIT).get();
+  return sortByCreatedAtDesc(snap.docs);
+}
+
 /**
  * Resuelve una solicitud de traslado de lead (Aprobar o Rechazar), ejecutando
  * todas las actualizaciones en Firestore, bitácoras de gestión, notas internas

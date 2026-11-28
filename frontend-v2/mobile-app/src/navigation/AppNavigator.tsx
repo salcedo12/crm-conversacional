@@ -236,7 +236,7 @@ function MainShell() {
     const unsub = firestore()
       .collection('companies')
       .doc(companyId)
-      .collection('leadTransferRequests')
+      .collection('transferRequests')
       .where('status', '==', 'pending')
       .onSnapshot(
         (snap) => {

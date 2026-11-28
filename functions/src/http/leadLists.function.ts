@@ -10,7 +10,10 @@ import {
   sendTransferAlertWhatsapp,
   sendTransferResolutionConfirmationWhatsapp,
 } from '../modules/leads/leadTransferAlert.service';
-import { executeResolveLeadTransferRequest } from '../modules/leads/leadTransfer.service';
+import {
+  executeResolveLeadTransferRequest,
+  queryLeadTransferRequestDocs,
+} from '../modules/leads/leadTransfer.service';
 
 const FilterSchema = z.object({
   status: z.enum(['all', 'new', 'active', 'qualified', 'scheduled', 'lost', 'closed']).default('all'),
@@ -644,18 +647,11 @@ export const listLeadTransferRequests = onCall(
 
     const isAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role as never);
 
-    let query: FirebaseFirestore.Query = transferRequestsCol(companyId);
-    if (!isAdmin) {
-      query = query.where('requesterId', '==', ctx.uid);
-    }
-    if (status === 'pending') {
-      query = query.where('status', '==', 'pending');
-    }
-
-    const snap = await query.limit(100).get();
-    const docs = [...snap.docs].sort(
-      (a, b) => (b.data().createdAt?.toMillis?.() ?? 0) - (a.data().createdAt?.toMillis?.() ?? 0)
-    );
+    const docs = await queryLeadTransferRequestDocs(transferRequestsCol(companyId), {
+      isAdmin,
+      uid: ctx.uid,
+      status,
+    });
 
     const items = await Promise.all(
       docs.map(async (doc) => {
