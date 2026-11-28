@@ -14,8 +14,9 @@ import { recordLeadAudit } from '@/features/leads/services/leadAudit.service';
 import {
   Database, Search, UserCheck, AlertTriangle,
   Phone, Eye, RefreshCw, X, FileSpreadsheet,
-  Pencil, Check, Loader2, ClipboardList, Compass
+  Pencil, Check, Loader2, ClipboardList, Compass, Archive
 } from 'lucide-react';
+import { SmartHomeArchiveSearchModal } from '@/features/leads/components/SmartHomeArchiveSearchModal';
 
 export function normalizeProject(raw: unknown): string {
   if (!raw) return 'Sin especificar';
@@ -118,6 +119,7 @@ export function DatabasePage() {
   const [advisors, setAdvisors] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedProject, setSelectedProject] = useState('all');
   const [selectedAdvisor, setSelectedAdvisor] = useState('all');
@@ -687,6 +689,13 @@ export function DatabasePage() {
 
         <div className="flex items-center gap-2.5">
           <button
+            onClick={() => setArchiveOpen(true)}
+            className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-amber-600/60 bg-amber-950/30 text-amber-300 hover:bg-amber-900/50 transition-colors font-semibold"
+          >
+            <Archive className="h-4 w-4" />
+            Archivo SmartHome
+          </button>
+          <button
             onClick={() => setExportOpen(true)}
             className="flex items-center gap-1.5 text-xs px-3.5 py-2 rounded-lg border border-emerald-600/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60 transition-colors font-semibold shadow-sm"
           >
@@ -709,6 +718,10 @@ export function DatabasePage() {
           onClose={() => setExportOpen(false)}
           companyId={companyId}
         />
+      )}
+
+      {companyId && archiveOpen && (
+        <SmartHomeArchiveSearchModal companyId={companyId} onClose={() => setArchiveOpen(false)} />
       )}
 
       <div className="flex flex-col gap-5 p-6">

@@ -13,6 +13,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole } from '@/features/auth/types';
 import type { Advisor } from '../services/advisors.service';
 import { subscribeLeadSources, type LeadSourceItem } from '@/features/config/services/leadSources.service';
+import { SmartHomeHistoryNotice } from './SmartHomeHistoryNotice';
 
 interface NewLeadModalProps {
   isOpen: boolean;
@@ -284,6 +285,9 @@ export function NewLeadModal({
                     <p className="text-[11px] text-emerald-200/80 mt-0.5">
                       No existe en el CRM. Quedará asignado con exclusividad a tu cuenta.
                     </p>
+                    {phoneCheck.smartHomeHistory && (
+                      <div className="mt-2"><SmartHomeHistoryNotice hint={phoneCheck.smartHomeHistory} /></div>
+                    )}
                   </div>
                 </>
               )}

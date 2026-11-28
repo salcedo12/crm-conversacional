@@ -10,6 +10,7 @@ import { AiStatusBadge } from '@/features/inbox/components/AiStatusBadge';
 import { CallHistory } from './CallHistory';
 import { LeadAnalysisCard } from './LeadAnalysisCard';
 import { LeadNotesPanel } from './LeadNotesPanel';
+import { SmartHomeArchivePanel } from './SmartHomeArchivePanel';
 import { LeadAppointmentsPanel } from './LeadAppointmentsPanel';
 import { BookAppointmentModal } from './BookAppointmentModal';
 import { MERAKI_PROJECTS } from './NewLeadModal';
@@ -916,6 +917,8 @@ export function LeadDrawer({ lead: leadProp, companyId, allTags = [], advisors, 
               onOpenNewFicha={readOnly ? undefined : () => setShowFichaModal(true)}
             />
           </section>
+
+          <SmartHomeArchivePanel companyId={companyId} leadId={lead.id} />
 
           <section className="border-t border-zinc-800 px-5 py-4">
             <p className="mb-3 flex items-center gap-1.5 text-[10px] font-semibold uppercase text-zinc-500">

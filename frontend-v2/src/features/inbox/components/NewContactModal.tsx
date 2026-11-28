@@ -4,6 +4,7 @@ import { Button } from '@/shared/components/Button';
 import { CountryPhoneInput } from '@/shared/components/CountryPhoneInput';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole } from '@/features/auth/types';
+import { SmartHomeHistoryNotice } from '@/features/leads/components/SmartHomeHistoryNotice';
 import {
   createContact,
   checkPhoneAvailability,
@@ -200,6 +201,9 @@ export function NewContactModal({ companyId, onClose, onCreated }: NewContactMod
                   <div>
                     <p className="font-semibold text-emerald-300">Número disponible ({fullPhone})</p>
                     <p className="text-[11px] text-emerald-200/80 mt-0.5">Se registrará con exclusividad a tu nombre.</p>
+                    {phoneCheck.smartHomeHistory && (
+                      <div className="mt-2"><SmartHomeHistoryNotice hint={phoneCheck.smartHomeHistory} /></div>
+                    )}
                   </div>
                 </>
               )}

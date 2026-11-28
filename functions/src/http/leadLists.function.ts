@@ -6,6 +6,7 @@ import { db } from '../lib/admin';
 import { logger } from '../utils/logger';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } from '../lib/authContext';
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
+import { findSmartHomeArchiveHint } from '../modules/smarthome/smarthomeArchive.service';
 import {
   sendTransferAlertWhatsapp,
   sendTransferResolutionConfirmationWhatsapp,
@@ -386,16 +387,21 @@ export const checkPhoneAvailability = onCall(
     ]);
 
     const existingDoc = !byNorm.empty ? byNorm.docs[0] : (!byPhone.empty ? byPhone.docs[0] : (!byTail.empty ? byTail.docs[0] : null));
+    const isAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role as never);
+    // Regla de negocio (2026-11-28): si el número estuvo en SmartHome, SOLO se avisa;
+    // no bloquea ni reasigna. El nombre del asesor anterior solo lo ve administración.
+    const smartHomeHint = () => findSmartHomeArchiveHint(companyId, normalized.phone, { includeAdvisor: isAdmin });
+
     if (!existingDoc) {
       return {
         status: 'available' as const,
         normalizedPhone: normalized.phone,
         message: 'Número disponible. Se registrará con exclusividad a tu nombre.',
+        smartHomeHistory: await smartHomeHint(),
       };
     }
 
     const d = existingDoc.data();
-    const isAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role as never);
 
     // Si no tiene asesor asignado, está libre para asignarse
     if (!d.assignedTo) {
@@ -404,6 +410,7 @@ export const checkPhoneAvailability = onCall(
         normalizedPhone: normalized.phone,
         leadId: existingDoc.id,
         message: 'Número disponible para asignar.',
+        smartHomeHistory: await smartHomeHint(),
       };
     }
 

@@ -268,6 +268,19 @@ export interface PhoneAvailabilityResult {
   project?: string;
   fuenteUbicacion?: string;
   hasPendingRequest?: boolean;
+  /** Solo informativo: el número estuvo en SmartHome (no bloquea ni reasigna). */
+  smartHomeHistory?: SmartHomeHistoryHint | null;
+}
+
+export interface SmartHomeHistoryHint {
+  prospectId:  string;
+  project:     string | null;
+  saleCycle:   string | null;
+  stage:       string | null;
+  advisor:     string | null;   // solo llega a administración
+  lastEventAt: number | null;   // fecha original de la última gestión en SmartHome
+  eventCount:  number;
+  matches:     number;
 }
 
 export interface LeadTransferRequestItem {

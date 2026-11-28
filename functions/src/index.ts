@@ -27,6 +27,7 @@ export { onLeadStatusChanged } from './triggers/leadStatusChanged.trigger';
 export { onLeadCreatedAutoCall } from './triggers/leadCreated.trigger';
 export { onMediaRehost } from './triggers/mediaRehost.trigger';
 export { onLeadSmartHomeSync } from './triggers/leadSmartHomeSync.trigger';
+export { onSmartHomeBitacoraOutbox } from './triggers/smarthomeBitacoraOutbox.trigger';
 export { sendManualMessage }  from './http/manualMessage.function';
 export { reactToMessage }     from './http/reactToMessage.function';
 export { pauseLeadAi, resumeLeadAi } from './http/aiControl.function';
@@ -214,6 +215,7 @@ export {
 export { exportLeadsReport } from './http/exportLeads.function';
 export { ev } from './http/evidenceLink.function';
 export { getReport317, getLeadBitacora } from './http/report317.function';
+export { getSmartHomeArchive, searchSmartHomeArchive } from './http/smarthomeArchive.function';
 export { syncBitacoraStatusNow } from './http/bitacoraSync.function';
 export { processBitacoraStatusSync } from './scheduled/processBitacoraStatusSync';
 export { processSmartHomeSalesSync } from './scheduled/processSmartHomeSalesSync';

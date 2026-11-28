@@ -8,7 +8,6 @@ import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } fro
 import { sendLeadReassignedPush } from '../modules/messages/pushNotifications.service';
 import { userDisplayName }    from '../modules/deals/dealAccess';
 import { bogotaNowString, leadRef as dealLeadRef, mergeBitacoraLists } from '../modules/deals/dealAudit';
-import { postLeadSmartHomeBitacora } from '../modules/smarthome/smarthomeEvents.service';
 import { normalizePhone, phoneTail, toNormalizedPhone } from '../utils/phone';
 
 const UpdateLeadSchema = z.object({
@@ -203,10 +202,16 @@ export const updateLead = onCall(
         });
       }).catch((err) => logger.warn('[UpdateLead] No se pudo escribir nota de bitácora', { leadId, err }));
 
-      await postLeadSmartHomeBitacora(
-        { ...lead, ...(fields.phone && update.phone ? { phone: String(update.phone) } : {}), companyId, id: leadId },
-        `[CRM · Ficha actualizada] ${description}`,
-      ).catch((err) => logger.warn('[UpdateLead] No se pudo sincronizar cambio a SmartHome', { leadId, err }));
+      // La bitácora a SmartHome va en segundo plano (trigger onSmartHomeBitacoraOutbox):
+      // ubicar el prospecto puede tardar 30+ s y dejaba al asesor con un 504
+      // aunque el lead ya estaba guardado.
+      await dealLeadRef(companyId, leadId).collection('smarthomeOutbox').add({
+        content:   `[CRM · Ficha actualizada] ${description}`,
+        source:    'updateLead',
+        status:    'pending',
+        createdBy: ctx.uid,
+        createdAt: nowTs,
+      }).catch((err) => logger.warn('[UpdateLead] No se pudo encolar bitácora para SmartHome', { leadId, err }));
     } else {
       await leadsRepository.update(companyId, leadId, update);
     }
