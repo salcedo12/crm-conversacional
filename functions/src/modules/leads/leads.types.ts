@@ -110,6 +110,11 @@ export interface Lead {
    * o no hubo asesor alterno). El reloj corre desde el mayor entre este y advisorAssignedAt.
    */
   firstContactClockAt?: Timestamp;
+  /**
+   * Si en la última búsqueda no hubo asesor alterno, no se vuelve a buscar antes de
+   * esta hora (no toca el reloj de primer contacto, que mide la espera real).
+   */
+  firstContactReassignRetryAt?: Timestamp;
   /** Ultima reasignacion automatica por falta de primer contacto. */
   lastAutoReassignedAt?: Timestamp;
   /** Numero de reasignaciones automaticas realizadas antes del primer contacto. */

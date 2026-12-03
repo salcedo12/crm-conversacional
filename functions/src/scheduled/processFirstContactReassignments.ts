@@ -8,6 +8,7 @@ import { transferFutureAppointmentsToAdvisor } from '../modules/appointments/app
 import { getSchedulingConfigCached } from '../modules/appointments/schedulingConfig';
 import { pickAdvisorForFirstContactReassignment, markAdvisorTurnUsed } from '../modules/leads/leadAssignment.service';
 import { isDirectAdvisorLead, countsAs317LineLead } from '../modules/leads/leadClassification';
+import { isReassignRetryPending, noAlternateRetryAtMs } from '../modules/leads/firstContactRetry';
 import type { Lead } from '../modules/leads/leads.types';
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
 import { logger } from '../utils/logger';
@@ -101,6 +102,7 @@ export const processFirstContactReassignments = onSchedule(
         // la query solo filtra por advisorAssignedAt, que nunca es posterior al reloj.
         const clockMs = firstContactClockMs(lead) ?? lead.advisorAssignedAt.toMillis();
         if (now.toMillis() - clockMs < timeoutMs) continue;
+        if (isReassignRetryPending(lead.firstContactReassignRetryAt?.toMillis?.(), now.toMillis())) continue;
 
         const futureAppointment = await hasFutureAppointment(companyId, lead.id);
         const newAdvisorId = await pickAdvisorForFirstContactReassignment(companyId, lead.id, lead.assignedTo, {
@@ -108,10 +110,12 @@ export const processFirstContactReassignments = onSchedule(
         });
 
         if (!newAdvisorId) {
-          // Reinicia la espera para no consultar y registrar el mismo caso cada minuto.
-          // Sin cambiar advisorAssignedAt: el asesor es el mismo y el muro de privacidad
-          // del chat le ocultaría su propia conversación.
-          await leadDoc.ref.update({ firstContactClockAt: now });
+          // Pospone el siguiente intento (mín. 15 min) para no consultar y registrar el
+          // mismo caso en cada corrida. No toca advisorAssignedAt (muro de privacidad
+          // del chat) ni firstContactClockAt (el informe por asesor mide la espera real).
+          await leadDoc.ref.update({
+            firstContactReassignRetryAt: Timestamp.fromMillis(noAlternateRetryAtMs(now.toMillis(), timeoutMs)),
+          });
           logger.warn('[FirstContactReassignment] Sin asesor alterno disponible', {
             companyId,
             leadId: lead.id,
@@ -140,6 +144,7 @@ export const processFirstContactReassignments = onSchedule(
             assignedTo: newAdvisorId,
             advisorAssignedAt: now,
             firstContactClockAt: FieldValue.delete(),
+            firstContactReassignRetryAt: FieldValue.delete(),
             lastAutoReassignedAt: now,
             advisorReassignmentCount: FieldValue.increment(1),
             updatedAt: now,
