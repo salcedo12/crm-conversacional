@@ -1,7 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '@/config/firebase';
 
-/** Lotes vendidos en SmartHome (copia diaria en el CRM; ver syncSmartHomeSales en functions). */
+/** Lotes vendidos en SmartHome: copia histórica de solo consulta (ya no se sincroniza). */
 
 export type SmartHomeExtraFileCategory =
   | 'separation_payment'
@@ -82,17 +82,7 @@ export interface SmartHomeSalesResult {
 }
 
 const _list = httpsCallable<{ companyId: string }, SmartHomeSalesResult>(functions, 'listSmartHomeSales');
-export interface SmartHomeSyncResult {
-  total: number;
-  removed: number;
-  /** Proyectos que SmartHome no respondió (sus ventas quedan como estaban). */
-  failedProjects: string[];
-  files: { copied: number; failed: number; remaining: number };
-}
 
-// La sync puede tardar varios minutos (SmartHome lento + copia de archivos): el
-// SDK corta a los 70 s por defecto.
-const _sync = httpsCallable<{ companyId: string }, SmartHomeSyncResult>(functions, 'syncSmartHomeSalesNow', { timeout: 540_000 });
 const _download = httpsCallable<
   { companyId: string; fileId: string },
   { fileName: string; contentType: string; base64: string }
@@ -217,9 +207,6 @@ export async function listSmartHomeSales(companyId: string): Promise<SmartHomeSa
   return (await _list({ companyId })).data;
 }
 
-export async function syncSmartHomeSalesNow(companyId: string): Promise<SmartHomeSyncResult> {
-  return (await _sync({ companyId })).data;
-}
 
 export interface SmartHomeFileBlob {
   blob: Blob;

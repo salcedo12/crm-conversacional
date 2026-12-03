@@ -4,9 +4,7 @@ import { logger } from '../../utils/logger';
 import { appointmentsRepository } from '../appointments/appointments.repository';
 import { leadsRepository } from '../leads/leads.repository';
 import type { Lead } from '../leads/leads.types';
-import { postLeadSmartHomeBitacora } from '../smarthome/smarthomeEvents.service';
 import { runAndStoreLeadAnalysis } from './leadAnalysis.service';
-import { isTestLead } from './aiRollout';
 import { bumpAiDaily } from './aiUsage.service';
 
 /**
@@ -30,7 +28,8 @@ export type AiFichaKind =
   | 'objecion_presupuesto'
   | 'pidio_asesor'
   | 'desistimiento'
-  | 'proveedor';
+  | 'proveedor'
+  | 'empleo';
 
 export interface AiFichaInput {
   kind:        AiFichaKind;
@@ -49,7 +48,6 @@ interface FichaPlan {
   pipelineStage?: string;
   status?:        Lead['status'];
   tag?:           string;
-  smartHome:      boolean;
 }
 
 /** Orden del embudo: la IA solo avanza la etapa, nunca la devuelve. */
@@ -58,22 +56,25 @@ const STAGE_ORDER = ['prospecto', 'contactado', 'envio_info', 'cotizacion', 'cit
 export function fichaPlan(kind: AiFichaKind, lead: Pick<Lead, 'tags'>): FichaPlan {
   switch (kind) {
     case 'envio_informacion':
-      return { actionType: 'envio_informacion', actionTitle: 'Envío de Información', pipelineStage: 'envio_info', status: 'active', smartHome: true };
+      return { actionType: 'envio_informacion', actionTitle: 'Envío de Información', pipelineStage: 'envio_info', status: 'active' };
     case 'cotizacion':
-      return { actionType: 'envio_informacion', actionTitle: 'Envío de Información', pipelineStage: 'cotizacion', status: 'qualified', smartHome: true };
+      return { actionType: 'envio_informacion', actionTitle: 'Envío de Información', pipelineStage: 'cotizacion', status: 'qualified' };
     case 'cita':
-      // La cita ya se reporta a SmartHome al crearse (appointments.service).
-      return { actionType: 'cita_reunion', actionTitle: 'Cita / Videollamada', pipelineStage: 'cita', status: 'scheduled', smartHome: false };
+      return { actionType: 'cita_reunion', actionTitle: 'Cita / Videollamada', pipelineStage: 'cita', status: 'scheduled' };
     case 'servicio_cliente':
-      return { actionType: 'seguimiento_general', actionTitle: 'Derivado a Servicio al Cliente', tag: 'servicio_cliente', smartHome: true };
+      // No es una venta: sale del embudo comercial de una vez (antes solo quedaba la etiqueta y el
+      // lead seguía como "nuevo" sin etapa).
+      return { actionType: 'seguimiento_general', actionTitle: 'No es prospecto (derivado a Servicio al Cliente)', pipelineStage: 'no_interesado_otra', status: 'lost', tag: 'servicio_cliente' };
     case 'comprador':
-      return { actionType: 'seguimiento_general', actionTitle: 'Cliente actual (comprador)', tag: 'comprador', smartHome: true };
+      return { actionType: 'seguimiento_general', actionTitle: 'Cliente actual (comprador)', tag: 'comprador' };
     case 'objecion_presupuesto':
-      return { actionType: 'seguimiento_general', actionTitle: 'Objeción de presupuesto', tag: 'objecion_presupuesto', smartHome: true };
+      return { actionType: 'seguimiento_general', actionTitle: 'Objeción de presupuesto', tag: 'objecion_presupuesto' };
     case 'pidio_asesor':
-      return { actionType: 'seguimiento_general', actionTitle: 'Pidió hablar con un asesor', smartHome: true };
+      return { actionType: 'seguimiento_general', actionTitle: 'Pidió hablar con un asesor' };
     case 'proveedor':
-      return { actionType: 'seguimiento_general', actionTitle: 'No es cliente (proveedor ofreciendo servicios)', pipelineStage: 'no_interesado_otra', status: 'lost', tag: 'proveedor', smartHome: false };
+      return { actionType: 'seguimiento_general', actionTitle: 'No es cliente (proveedor ofreciendo servicios)', pipelineStage: 'no_interesado_otra', status: 'lost', tag: 'proveedor' };
+    case 'empleo':
+      return { actionType: 'seguimiento_general', actionTitle: 'No es cliente (busca empleo / hoja de vida)', pipelineStage: 'no_interesado_otra', status: 'lost', tag: 'empleo' };
     case 'desistimiento': {
       const budget = (lead.tags ?? []).includes('objecion_presupuesto');
       return {
@@ -81,7 +82,6 @@ export function fichaPlan(kind: AiFichaKind, lead: Pick<Lead, 'tags'>): FichaPla
         actionTitle: budget ? 'Desistimiento (sin presupuesto)' : 'Desistimiento (no interesado)',
         pipelineStage: budget ? 'no_interesado_dinero' : 'no_interesado',
         status: 'lost',
-        smartHome: true,
       };
     }
   }
@@ -215,12 +215,6 @@ export async function recordAiFicha(companyId: string, leadId: string, input: Ai
     };
     await leadRef.update(update);
 
-    if (plan.smartHome && !isTestLead(lead)) {
-      const content = `${plan.actionTitle}: ${input.result}. Próximo paso: ${input.nextAction}. (Registrado por ${AI_AUTHOR_NAME})`;
-      await postLeadSmartHomeBitacora({ ...lead, companyId }, content).catch((err) => {
-        logger.warn('[AiFicha] No se pudo enviar la bitácora a SmartHome', { leadId, error: String(err) });
-      });
-    }
     await bumpAiDaily(companyId, { [`fichas.${input.kind}`]: 1 });
     logger.info('[AiFicha] Ficha registrada', { companyId, leadId, kind: input.kind, stage: move.pipelineStage, status: move.status });
     return true;

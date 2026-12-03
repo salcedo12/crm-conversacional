@@ -12,7 +12,7 @@ import { fechaCorta, fechaEnLetras, formatDMY } from '../modules/deals/civilDate
 import { formatoPesos, pesosEnLetras } from '../modules/deals/numeroALetras';
 import { renderContract } from '../modules/contracts/contractRenderer';
 import type { ClientProfile, Deal, DealDocument, DealDocumentKind } from '../modules/deals/deals.types';
-import { dealActivityDoc, dealActivityRef, syncDealActivityToLeadAndSmartHome } from '../modules/deals/dealAudit';
+import { dealActivityDoc, dealActivityRef, syncDealActivityToLead } from '../modules/deals/dealAudit';
 import { latestCurrentDocument, lotSnapshot } from '../modules/deals/dealDocumentLot';
 import { isPendingSignature, signatureDealStatus } from '../modules/deals/dealSignature.logic';
 import { draftStatusFor } from '../modules/deals/dealStatus';
@@ -195,7 +195,7 @@ export async function generateDocument(
     bucket.file(dataStoragePath).save(JSON.stringify(contractData), { contentType: 'application/json', resumable: false }),
     (async () => {
       await batch.commit();
-      await syncDealActivityToLeadAndSmartHome({
+      await syncDealActivityToLead({
         companyId: data.companyId,
         leadId: deal.leadId,
         dealId: deal.id,
@@ -399,7 +399,7 @@ export const deleteDealDocument = onCall({ region: 'us-central1', timeoutSeconds
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,

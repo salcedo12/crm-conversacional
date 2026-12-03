@@ -587,13 +587,13 @@ export function DealSalesReportModal({
                   </span>
                 </div>
                 <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-                  <label className="text-[11px] font-semibold text-zinc-300 shrink-0">Tipo de Venta:</label>
+                  <label className="text-[11px] font-semibold text-zinc-300 shrink-0">Fuente de Ubicación / Tipo:</label>
                   <input
                     type="text"
                     value={saleType}
                     onChange={(e) => setSaleType(e.target.value)}
-                    placeholder="DIRECTA, CORFERIAS, etc."
-                    className="h-8 flex-1 sm:w-40 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 text-xs font-semibold text-zinc-100 focus:border-amber-400 focus:outline-none"
+                    placeholder="PAUTA WHATSAPP 317, DIRECTA, FERIA..."
+                    className="h-8 flex-1 sm:w-48 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 text-xs font-semibold text-zinc-100 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
               </div>

@@ -174,7 +174,6 @@ export function DashboardLayout() {
                     </span>
                     <span>·</span>
                     <span>{activeCompany.channelRoutes.length} canales</span>
-                    {activeCompany.smartHomeEnabled && <span className="text-sky-300">· SmartHome</span>}
                   </>
                 )}
                 {companiesError && <span className="text-red-300">No cargo empresas</span>}

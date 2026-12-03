@@ -267,6 +267,7 @@ export async function processLeadgenEvent(value: LeadgenValue): Promise<void> {
 
   const createdNow = !lead;
   if (!lead) {
+    const initialFuente = attribution.metaCampaignName || attribution.metaAdName || 'PAUTA WHATSAPP 317';
     lead = await leadsRepository.create(companyId, {
       companyId,
       phone,
@@ -275,7 +276,8 @@ export async function processLeadgenEvent(value: LeadgenValue): Promise<void> {
       name: name ?? (phone ? `Lead ${phone}` : 'Lead de formulario'),
       status: 'new',
       source: 'meta_ads',
-      fuenteUbicacion: attribution.metaCampaignName || attribution.metaAdName || 'PAUTA WHATSAPP 317',
+      fuenteUbicacion: initialFuente,
+      fuenteUbicacionInicial: initialFuente,
       ...(sourceMeta ? { sourceMeta } : {}),
       inboxProvider: 'ycloud',
       aiEnabled: true,

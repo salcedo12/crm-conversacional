@@ -45,6 +45,7 @@ import {
   reassignDealAdvisor,
   saveDealDocument,
   setDealBenefitExemption,
+  updateDealFuente,
   uploadDealAttachment,
   type DealActivityEntry,
   type DealAttachment,
@@ -54,6 +55,9 @@ import {
 } from '../services/deals.service';
 import { isCurrentDocument, latestCurrentDocument, lotLabel } from '../utils/documentLot';
 import { formatDMY, referralName } from '../utils/paymentPlan';
+import { LeadSourceBadge } from '@/features/leads/components/LeadSourceBadge';
+import { subscribeLeadSources, type LeadSourceItem } from '@/features/config/services/leadSources.service';
+import type { LeadSource } from '@/features/inbox/types';
 import { DealSignatureStatus } from '../components/DealSignatureStatus';
 import { DealDocumentPreview } from '../components/DealDocumentPreview';
 import { DealPlanModal } from '../components/DealPlanModal';
@@ -137,6 +141,11 @@ export function DealDetailPage() {
   const [waivingBenefit, setWaivingBenefit] = useState(false);
   const [benefitReason, setBenefitReason] = useState('');
   const [busyBenefitExemption, setBusyBenefitExemption] = useState(false);
+  const [editingFuente, setEditingFuente] = useState(false);
+  const [leadSources, setLeadSources] = useState<LeadSourceItem[]>([]);
+  const [selectedFuenteOption, setSelectedFuenteOption] = useState('');
+  const [customFuenteInput, setCustomFuenteInput] = useState('');
+  const [busyFuente, setBusyFuente] = useState(false);
 
   const loadDealData = async () => {
     if (!companyId || !dealId) return;
@@ -158,6 +167,47 @@ export function DealDetailPage() {
   useEffect(() => {
     void loadDealData();
   }, [companyId, dealId]);
+
+  useEffect(() => {
+    if (!companyId || !editingFuente) return;
+    return subscribeLeadSources(companyId, (items) => {
+      setLeadSources(items.filter((item) => item.active !== false));
+    });
+  }, [companyId, editingFuente]);
+
+  const openEditFuente = () => {
+    const initial = (deal?.fuenteUbicacion || deal?.fuenteUbicacionInicial || '').trim();
+    setSelectedFuenteOption(initial || '');
+    setCustomFuenteInput('');
+    setEditingFuente(true);
+  };
+
+  const handleSaveDealFuente = async () => {
+    if (!companyId || !deal) return;
+    const targetFuente = (selectedFuenteOption === '__custom__' ? customFuenteInput : selectedFuenteOption).trim();
+    if (targetFuente.length < 2) return;
+    setBusyFuente(true);
+    setError(null);
+    try {
+      const updated = await updateDealFuente(companyId, deal.id, targetFuente);
+      setDeal((prev) =>
+        prev
+          ? {
+              ...prev,
+              fuenteUbicacion: updated.fuenteUbicacion,
+              fuenteUbicacionInicial: updated.fuenteUbicacionInicial,
+              fuenteUbicacionManual: true,
+            }
+          : prev,
+      );
+      setEditingFuente(false);
+      setActivities(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la fuente de ubicación.');
+    } finally {
+      setBusyFuente(false);
+    }
+  };
 
   useEffect(() => {
     if (!deal?.buyers?.length) {
@@ -450,6 +500,8 @@ export function DealDetailPage() {
   const isApprovalPending = deal.planApproval?.status === 'pending';
   const planStale = !!activePlan && activePlan.lotId !== deal.lot?.inventoryLotId;
   const hasPreventa = Boolean(latestCurrentDocument(deal, 'preventa'));
+  const entryFuente = (deal.fuenteUbicacionInicial || deal.fuenteUbicacion || '').trim();
+  const currentFuente = (deal.fuenteUbicacion || '').trim();
   const canGeneratePreventa =
     !readOnly && deal.status !== 'anulado' && (deal.status === 'plan_listo' || (hasPreventa && Boolean(deal.lot) && Boolean(deal.plan)));
 
@@ -662,6 +714,19 @@ export function DealDetailPage() {
                     Cancelar
                   </button>
                 </div>
+              )}
+              {entryFuente && (
+                <>
+                  <span className="text-zinc-600 hidden sm:inline">•</span>
+                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <span>Fuente:</span>
+                    <LeadSourceBadge
+                      source={((deal.leadSource as LeadSource) || 'whatsapp')}
+                      fuenteUbicacion={entryFuente}
+                      size="sm"
+                    />
+                  </div>
+                </>
               )}
               <span className="text-zinc-600 hidden sm:inline">•</span>
               <span className="text-[11px] text-zinc-500">
@@ -898,7 +963,7 @@ export function DealDetailPage() {
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
                           <div className="flex items-center gap-2">
                             <span className="text-sm">⏳</span>
-                            <span>Propuesta enviada por WhatsApp a Gerencia ({deal.planApproval?.approverPhone || '3148209662'}).</span>
+                            <span>Propuesta enviada por WhatsApp a Gerencia ({deal.planApproval?.approverPhone || '3112222105'}).</span>
                           </div>
                           <button
                             type="button"
@@ -1097,6 +1162,90 @@ export function DealDetailPage() {
                     <span className="font-semibold text-zinc-200">
                       {activePlan?.benefit ? money(activePlan.benefit) : 'No aplica'}
                     </span>
+                  </div>
+                  <div className="py-1 border-b border-zinc-800/60">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-400 shrink-0">Fuente de ubicación</span>
+                      <div className="flex items-center gap-2 min-w-0 justify-end">
+                        {!editingFuente && (
+                          <div className="text-right min-w-0">
+                            {entryFuente ? (
+                              <>
+                                <LeadSourceBadge
+                                  source={((deal.leadSource as LeadSource) || 'whatsapp')}
+                                  fuenteUbicacion={entryFuente}
+                                  size="sm"
+                                />
+                                {currentFuente && currentFuente !== entryFuente && (
+                                  <p className="mt-0.5 text-[10px] text-zinc-500 truncate" title={`Fuente actual en ficha: ${currentFuente}`}>
+                                    Ficha actual: {currentFuente}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <span className="font-semibold text-zinc-500">Sin registrar</span>
+                            )}
+                          </div>
+                        )}
+                        {editable && (
+                          <button
+                            type="button"
+                            onClick={() => (editingFuente ? setEditingFuente(false) : openEditFuente())}
+                            className="shrink-0 text-[10px] font-semibold text-zinc-500 hover:text-emerald-300 transition"
+                          >
+                            {editingFuente ? 'Cancelar' : 'Cambiar'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {editingFuente && editable && (
+                      <div className="mt-2 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
+                        <select
+                          value={selectedFuenteOption}
+                          onChange={(e) => setSelectedFuenteOption(e.target.value)}
+                          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                        >
+                          <option value="">Selecciona una fuente...</option>
+                          {selectedFuenteOption &&
+                            selectedFuenteOption !== '__custom__' &&
+                            !leadSources.some((s) => s.name === selectedFuenteOption) && (
+                              <option value={selectedFuenteOption}>{selectedFuenteOption}</option>
+                            )}
+                          {leadSources.map((s) => (
+                            <option key={s.id} value={s.name}>
+                              {s.name}
+                            </option>
+                          ))}
+                          <option value="__custom__">Escribir otra pauta / campaña...</option>
+                        </select>
+                        {selectedFuenteOption === '__custom__' && (
+                          <input
+                            type="text"
+                            value={customFuenteInput}
+                            onChange={(e) => setCustomFuenteInput(e.target.value)}
+                            placeholder="Ej. PAUTA WHATSAPP 317 o nombre del anuncio"
+                            maxLength={120}
+                            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-emerald-500"
+                          />
+                        )}
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              busyFuente ||
+                              (selectedFuenteOption === '__custom__'
+                                ? customFuenteInput.trim().length < 2
+                                : selectedFuenteOption.trim().length < 2)
+                            }
+                            onClick={() => void handleSaveDealFuente()}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {busyFuente && <Loader2 size={11} className="animate-spin" />}
+                            Guardar fuente
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center justify-between py-1 border-b border-zinc-800/60">
                     <span className="text-zinc-400">Referido por</span>

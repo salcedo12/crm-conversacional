@@ -15,6 +15,7 @@ import {
   executeResolveLeadTransferRequest,
   queryLeadTransferRequestDocs,
 } from '../modules/leads/leadTransfer.service';
+import { resolveLeadEntryFuente } from '../modules/leads/leadSourceLabel';
 
 const FilterSchema = z.object({
   status: z.enum(['all', 'new', 'active', 'qualified', 'scheduled', 'lost', 'closed']).default('all'),
@@ -847,13 +848,23 @@ export const createContact = onCall(
         ...(data.tags || []),
       ]));
 
+      const existingEntryFuente = resolveLeadEntryFuente(d as any);
+      const hasExistingFuente = Boolean(
+        String(d.fuenteUbicacion ?? '').trim() ||
+        String(d.metadata?.fuenteUbicacion ?? '').trim() ||
+        String(d.metadata?.smarthomeFuenteOriginal ?? '').trim()
+      );
       const patch: Record<string, any> = {
         assignedTo: targetAdvisorId,
         updatedAt: now,
         tags: updatedTags,
         ...(data.name && (!d.name || d.name.startsWith('Lead ')) ? { name: data.name } : {}),
         ...(data.project ? { projectInterest: Array.from(new Set([data.project, ...(d.projectInterest || [])])) } : {}),
-        ...(data.fuenteUbicacion ? { fuenteUbicacion: data.fuenteUbicacion } : {}),
+        // No sobrescribir la fuente con la que entró originalmente el dato si ya tenía una registrada.
+        ...(!hasExistingFuente && data.fuenteUbicacion ? { fuenteUbicacion: data.fuenteUbicacion } : {}),
+        ...(!d.fuenteUbicacionInicial && (existingEntryFuente || data.fuenteUbicacion)
+          ? { fuenteUbicacionInicial: existingEntryFuente || data.fuenteUbicacion }
+          : {}),
       };
 
       if (!isOwnLead) {
@@ -928,6 +939,7 @@ export const createContact = onCall(
       source: 'manual',
       inbox: 'advisor_direct',
       fuenteUbicacion: data.fuenteUbicacion || 'Trabajo de campo',
+      fuenteUbicacionInicial: data.fuenteUbicacion || 'Trabajo de campo',
       channel: 'whatsapp',
       aiEnabled: false,
       assignedTo: targetAdvisorId,
@@ -1046,6 +1058,7 @@ export const importLeadsChunk = onCall(
           pipelineStage: 'nuevo',
           source: 'manual',
           fuenteUbicacion: 'Base de Datos General',
+          fuenteUbicacionInicial: 'Base de Datos General',
           aiEnabled: false,
           createdAt: now,
           updatedAt: now,

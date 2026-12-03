@@ -212,8 +212,8 @@ export function PhotoEvidencePage() {
         });
       }
 
-      // 2. Enviar a SmartHome y guardar en Firestore
-      const result = await submitPhotoEvidence({
+      // 2. Guardar en el CRM (fotos + bitácora del cliente)
+      await submitPhotoEvidence({
         companyId,
         leadId: lead.id,
         leadName: lead.name,
@@ -229,9 +229,7 @@ export function PhotoEvidencePage() {
       });
 
       setSubmitSuccess(
-        result.smartHomeSynced
-          ? `¡${attachments.length} ${attachments.length === 1 ? 'fotografía registrada' : 'fotografías registradas'} y enviadas a SmartHome con éxito!`
-          : 'Evidencias guardadas en CRM (pendiente sincronización con SmartHome).'
+        `¡${attachments.length} ${attachments.length === 1 ? 'fotografía registrada' : 'fotografías registradas'} en la bitácora del cliente!`
       );
 
       // Limpiar formulario y revocar URLs
@@ -265,7 +263,7 @@ export function PhotoEvidencePage() {
             Evidencia Fotográfica
           </h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Busca un contacto por su número de teléfono, adjunta el registro fotográfico y envíalo directamente a la bitácora de SmartHome.
+            Busca un contacto por su número de teléfono, adjunta el registro fotográfico y guárdalo en la bitácora del cliente.
           </p>
         </div>
 
@@ -362,30 +360,6 @@ export function PhotoEvidencePage() {
                         <span className="flex items-center gap-1">
                           <User size={12} className="text-zinc-500" /> Asesor asignado: <strong className="text-zinc-200">{lead.assignedAdvisorName}</strong>
                         </span>
-                        {lead.smartHomeCustomerId && (
-                          <>
-                            <span>•</span>
-                            <span className="rounded bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
-                              En SmartHome
-                            </span>
-                          </>
-                        )}
-                        {lead.smartHomeStage && (
-                          <>
-                            <span>•</span>
-                            <span className="text-zinc-300">
-                              Etapa: <strong className="text-sky-300">{lead.smartHomeStage}</strong>
-                            </span>
-                          </>
-                        )}
-                        {lead.smartHomeScore !== null && lead.smartHomeScore !== undefined && (
-                          <>
-                            <span>•</span>
-                            <span className="text-zinc-300">
-                              Score: <strong className="text-emerald-400">{lead.smartHomeScore}</strong>
-                            </span>
-                          </>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -411,7 +385,7 @@ export function PhotoEvidencePage() {
                       <Camera size={16} className="text-violet-400" />
                       Registrar nueva evidencia fotográfica
                     </h3>
-                    <span className="text-[11px] text-zinc-500">Se enviará a SmartHome</span>
+                    <span className="text-[11px] text-zinc-500">Queda en la bitácora del cliente</span>
                   </div>
 
                   {/* Selector de Fotos */}
@@ -680,15 +654,15 @@ export function PhotoEvidencePage() {
                     {submitting ? (
                       <>
                         <Loader2 size={15} className="animate-spin" />
-                        <span>Enviando evidencias a SmartHome...</span>
+                        <span>Guardando evidencias...</span>
                       </>
                     ) : (
                       <>
                         <Camera size={15} />
                         <span>
                           {selectedFiles.length > 1
-                            ? `Enviar ${selectedFiles.length} fotos y observación a SmartHome`
-                            : 'Enviar foto y observación a SmartHome'}
+                            ? `Guardar ${selectedFiles.length} fotos y observación en la bitácora`
+                            : 'Guardar foto y observación en la bitácora'}
                         </span>
                       </>
                     )}
@@ -728,11 +702,6 @@ export function PhotoEvidencePage() {
                           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white gap-1.5 text-xs font-medium">
                             <Eye size={16} /> Ver foto completa
                           </div>
-                          {item.smartHomeSynced && (
-                            <span className="absolute top-2 right-2 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow">
-                              SmartHome ✓
-                            </span>
-                          )}
                         </div>
 
                         <div className="p-3 flex-1 flex flex-col justify-between text-xs">
@@ -815,11 +784,6 @@ export function PhotoEvidencePage() {
                     <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white gap-1.5 text-xs font-medium">
                       <Eye size={16} /> Ver foto
                     </div>
-                    {item.smartHomeSynced && (
-                      <span className="absolute top-2 right-2 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow">
-                        SmartHome ✓
-                      </span>
-                    )}
                   </div>
 
                   <div className="p-3.5 flex-1 flex flex-col justify-between text-xs">

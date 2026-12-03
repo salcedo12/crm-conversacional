@@ -545,6 +545,16 @@ export function LeadDrawer({ lead: leadProp, companyId, allTags = [], advisors, 
                       source={lead.source}
                       fuenteUbicacion={fuenteUbicacion || lead.metadata?.smarthomeFuenteOriginal}
                     />
+                    {(() => {
+                      const initialEntry = (lead.fuenteUbicacionInicial || lead.metadata?.fuenteUbicacionInicial || '').trim();
+                      const shownFuente = (fuenteUbicacion || lead.metadata?.smarthomeFuenteOriginal || '').trim();
+                      if (!initialEntry || initialEntry === shownFuente) return null;
+                      return (
+                        <p className="mt-1 text-[10px] text-zinc-500">
+                          Entró por: <strong className="text-zinc-300">{initialEntry}</strong>
+                        </p>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

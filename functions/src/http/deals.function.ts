@@ -6,10 +6,17 @@ import { logger } from '../utils/logger';
 import { ADMIN_ROLES, requireAuth, requireRole, assertCompany, WRITE_ROLES } from '../lib/authContext';
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
 import { leadsRepository } from '../modules/leads/leads.repository';
+import {
+  isGenericManualFuente,
+  pickBestDealLeadSource,
+  resolveLeadCurrentFuente,
+  resolveLeadEntryFuente,
+  type LeadSourceSnapshot,
+} from '../modules/leads/leadSourceLabel';
 import { ClientInputSchema, clientDocId, normalizeIdentification, MAX_BUYERS } from '../modules/deals/clientProfile';
 import type { ClientProfile, Deal, DealAttachment, DealAttachmentCategory, DealBenefitExemption } from '../modules/deals/deals.types';
 import { canEditDealBuyers, clientsCol, dealsCol, draftStatusFor, EDITABLE_STATUSES, isAdmin, loadDeal, parseInput, userDisplayName } from '../modules/deals/dealAccess';
-import { dealActivityDoc, dealActivityRef, leadRef, syncDealActivityToLeadAndSmartHome } from '../modules/deals/dealAudit';
+import { dealActivityDoc, dealActivityRef, leadRef, syncDealActivityToLead } from '../modules/deals/dealAudit';
 import { phoneTail, toNormalizedPhone } from '../utils/phone';
 import { backfillDealLots, lotSnapshot, supersedeUnsignedDrafts } from '../modules/deals/dealDocumentLot';
 import { isPendingSignature } from '../modules/deals/dealSignature.logic';
@@ -70,6 +77,107 @@ async function loadBuyerProfiles(companyId: string, deal: Deal) {
     .map((s) => serializeClient({ id: s.id, ...s.data() } as ClientProfile));
 }
 
+function needsBuyerSourceLookup(deal: Deal, leadData?: LeadSourceSnapshot | null): boolean {
+  if (deal.fuenteUbicacionManual) return false;
+  const existingEntry = String(deal.fuenteUbicacionInicial ?? '').trim() || resolveLeadEntryFuente(leadData);
+  return isGenericManualFuente(existingEntry, deal.leadSource || leadData?.firstTouch?.source || leadData?.source);
+}
+
+async function findRelatedBuyerLeads(
+  companyId: string,
+  excludeLeadId: string,
+  buyers: Array<{ leadIds?: string[]; mobile?: string; email?: string }>,
+): Promise<LeadSourceSnapshot[]> {
+  if (!buyers.length) return [];
+  const leadsCollection = db.collection('companies').doc(companyId).collection('leads');
+  const directIds = Array.from(
+    new Set(
+      buyers.flatMap((b) => (b.leadIds ?? []).filter((id) => Boolean(id) && id !== excludeLeadId)),
+    ),
+  );
+
+  const queries: Array<Promise<FirebaseFirestore.QuerySnapshot>> = [];
+  const seenPhones = new Set<string>();
+  const seenEmails = new Set<string>();
+
+  for (const buyer of buyers) {
+    const rawMobile = String(buyer.mobile ?? '').trim();
+    if (rawMobile) {
+      const tail = phoneTail(rawMobile);
+      const norm = toNormalizedPhone(rawMobile);
+      if (tail.length >= 7 && !seenPhones.has(`t:${tail}`)) {
+        seenPhones.add(`t:${tail}`);
+        queries.push(leadsCollection.where('phoneTail', '==', tail).limit(5).get());
+      }
+      if (norm && !seenPhones.has(`n:${norm}`)) {
+        seenPhones.add(`n:${norm}`);
+        queries.push(leadsCollection.where('normalizedPhone', '==', norm).limit(5).get());
+        queries.push(leadsCollection.where('phone', '==', norm).limit(5).get());
+      }
+    }
+    const rawEmail = String(buyer.email ?? '').trim();
+    if (rawEmail && rawEmail.includes('@')) {
+      const lower = rawEmail.toLowerCase();
+      if (!seenEmails.has(lower)) {
+        seenEmails.add(lower);
+        queries.push(leadsCollection.where('email', '==', lower).limit(5).get());
+        if (rawEmail !== lower) {
+          queries.push(leadsCollection.where('email', '==', rawEmail).limit(5).get());
+        }
+      }
+    }
+  }
+
+  const [directSnaps, ...querySnaps] = await Promise.all([
+    directIds.length ? db.getAll(...directIds.map((id) => leadsCollection.doc(id))) : Promise.resolve([]),
+    ...queries,
+  ]);
+
+  const found = new Map<string, LeadSourceSnapshot>();
+  for (const snap of directSnaps) {
+    if (snap.exists && snap.id !== excludeLeadId) {
+      found.set(snap.id, snap.data() as LeadSourceSnapshot);
+    }
+  }
+  for (const qSnap of querySnaps) {
+    for (const docSnap of qSnap.docs) {
+      if (docSnap.id !== excludeLeadId && !found.has(docSnap.id)) {
+        found.set(docSnap.id, docSnap.data() as LeadSourceSnapshot);
+      }
+    }
+  }
+  return Array.from(found.values());
+}
+
+function resolveDealSourceFields(
+  deal: Deal,
+  leadData?: LeadSourceSnapshot | null,
+  buyerLeads: LeadSourceSnapshot[] = [],
+) {
+  const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  if (!deal.fuenteUbicacionManual && buyerLeads.length > 0) {
+    const bestLead = pickBestDealLeadSource(leadData, buyerLeads);
+    if (bestLead && bestLead !== leadData) {
+      const entry = resolveLeadEntryFuente(bestLead);
+      const current = resolveLeadCurrentFuente(bestLead) || entry;
+      const leadSource = clean(bestLead.source) || clean(deal.leadSource);
+      return {
+        ...(current ? { fuenteUbicacion: current } : {}),
+        ...(entry ? { fuenteUbicacionInicial: entry } : {}),
+        ...(leadSource ? { leadSource } : {}),
+      };
+    }
+  }
+  const entry = clean(deal.fuenteUbicacionInicial) || resolveLeadEntryFuente(leadData) || clean(deal.fuenteUbicacion);
+  const current = clean(deal.fuenteUbicacion) || resolveLeadCurrentFuente(leadData) || entry;
+  const leadSource = clean(deal.leadSource) || clean(leadData?.source);
+  return {
+    ...(current ? { fuenteUbicacion: current } : {}),
+    ...(entry ? { fuenteUbicacionInicial: entry } : {}),
+    ...(leadSource ? { leadSource } : {}),
+  };
+}
+
 // ─── Negocios del lead ───────────────────────────────────────────────────────
 
 const LeadDealsSchema = z.object({ companyId: z.string().min(1), leadId: z.string().min(1) });
@@ -93,14 +201,25 @@ export const listLeadDeals = onCall({ region: 'us-central1', timeoutSeconds: 30 
 
   const advisorIds = Array.from(new Set(deals.map((d) => d.advisorId).filter(Boolean)));
   const userRefs = advisorIds.map((id) => db.collection('companies').doc(data.companyId).collection('users').doc(id));
-  const userSnaps = userRefs.length ? await db.getAll(...userRefs) : [];
+  const [userSnaps, leadSnap] = await Promise.all([
+    userRefs.length ? db.getAll(...userRefs) : Promise.resolve([]),
+    leadRef(data.companyId, data.leadId).get(),
+  ]);
   const advisorNames = new Map(userSnaps.map((s) => [s.id, String(s.get('displayName') || s.get('email') || 'Asesor')]));
+  const leadData = leadSnap.exists ? (leadSnap.data() as LeadSourceSnapshot) : null;
 
-  const result = await Promise.all(deals.map(async (deal) => ({
-    ...serializeDeal(deal),
-    advisorName: advisorNames.get(deal.advisorId) || 'Asesor',
-    buyerProfiles: await loadBuyerProfiles(data.companyId, deal),
-  })));
+  const result = await Promise.all(deals.map(async (deal) => {
+    const buyerProfiles = await loadBuyerProfiles(data.companyId, deal);
+    const buyerLeads = needsBuyerSourceLookup(deal, leadData)
+      ? await findRelatedBuyerLeads(data.companyId, deal.leadId, buyerProfiles)
+      : [];
+    return {
+      ...serializeDeal(deal),
+      ...resolveDealSourceFields(deal, leadData, buyerLeads),
+      advisorName: advisorNames.get(deal.advisorId) || 'Asesor',
+      buyerProfiles,
+    };
+  }));
   return { deals: result };
 });
 
@@ -127,15 +246,41 @@ export const listCompanyDeals = onCall({ region: 'us-central1', timeoutSeconds: 
   ]);
   const advisorNames = new Map(userSnaps.map((s) => [s.id, String(s.get('displayName') || s.get('email') || 'Asesor')]));
   const leadNames = new Map(leadSnaps.map((s) => [s.id, String(s.get('name') || s.get('phone') || 'Lead')]));
+  const leadDataMap = new Map(leadSnaps.filter((s) => s.exists).map((s) => [s.id, s.data() as LeadSourceSnapshot]));
 
-  return {
-    deals: await Promise.all(deals.map(async (deal) => ({
+  // Rellenar fuenteUbicacionInicial / fuenteUbicacion en negocios históricos que aún no la tenían guardada
+  const toBackfill: Array<{ id: string; fields: Record<string, string> }> = [];
+  const enriched = await Promise.all(deals.map(async (deal) => {
+    const buyerProfiles = await loadBuyerProfiles(data.companyId, deal);
+    const primaryLead = leadDataMap.get(deal.leadId);
+    const buyerLeads = needsBuyerSourceLookup(deal, primaryLead)
+      ? await findRelatedBuyerLeads(data.companyId, deal.leadId, buyerProfiles)
+      : [];
+    const sourceFields = resolveDealSourceFields(deal, primaryLead, buyerLeads);
+    if (
+      (sourceFields.fuenteUbicacionInicial && sourceFields.fuenteUbicacionInicial !== deal.fuenteUbicacionInicial) ||
+      (sourceFields.fuenteUbicacion && sourceFields.fuenteUbicacion !== deal.fuenteUbicacion)
+    ) {
+      toBackfill.push({ id: deal.id, fields: sourceFields });
+    }
+    return {
       ...serializeDeal(deal),
+      ...sourceFields,
       advisorName: advisorNames.get(deal.advisorId) || 'Asesor',
       leadName: leadNames.get(deal.leadId) || 'Lead',
-      buyerProfiles: await loadBuyerProfiles(data.companyId, deal),
-    }))),
-  };
+      buyerProfiles,
+    };
+  }));
+
+  if (toBackfill.length > 0) {
+    const writer = db.bulkWriter();
+    for (const item of toBackfill) {
+      writer.set(dealsCol(data.companyId).doc(item.id), item.fields, { merge: true });
+    }
+    void writer.close().catch((err) => logger.warn('[Deals] No se pudo completar backfill de fuente en negocios', { error: String(err) }));
+  }
+
+  return { deals: enriched };
 });
 
 export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
@@ -164,6 +309,8 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
   }
 
   const now = Timestamp.now();
+  const entryFuente = resolveLeadEntryFuente(lead);
+  const currentFuente = resolveLeadCurrentFuente(lead) || entryFuente;
 
   let inheritedBuyers: Deal['buyers'] = [];
   let inheritedBuyerNames: string[] = [];
@@ -203,6 +350,9 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
     leadId: data.leadId,
     advisorId,
     ...(data.projectId ? { projectId: data.projectId } : {}),
+    ...(currentFuente ? { fuenteUbicacion: currentFuente } : {}),
+    ...(entryFuente ? { fuenteUbicacionInicial: entryFuente } : {}),
+    ...(lead.source ? { leadSource: lead.source } : {}),
     status: 'borrador',
     buyers: inheritedBuyers,
     ...(inheritedBuyerNames.length ? { buyerNames: inheritedBuyerNames } : {}),
@@ -224,6 +374,7 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
   const projectLabel = data.projectId ? (INVENTORY_PROJECT_NAMES[data.projectId] ?? data.projectId) : '';
   const createLinesList = [
     ...(projectLabel ? [`Proyecto: ${projectLabel}`] : []),
+    ...(entryFuente ? [`Fuente de ubicación: ${entryFuente}`] : []),
     ...(assigned ? [`Broker / asesor asignado: ${assigned.name}`] : []),
   ];
   const createLines = createLinesList.length ? createLinesList : undefined;
@@ -238,7 +389,7 @@ export const createDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
     ...(createLines ? { lines: createLines } : {}),
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: data.leadId,
     dealId: ref.id,
@@ -270,10 +421,25 @@ export const getDeal = onCall({ region: 'us-central1', timeoutSeconds: 30 }, asy
   const leadName = leadSnap.exists
     ? String(leadSnap.get('name') || leadSnap.get('phone') || 'Lead')
     : 'Lead';
+  const leadData = leadSnap.exists ? (leadSnap.data() as LeadSourceSnapshot) : null;
+  const buyerLeads = needsBuyerSourceLookup(deal, leadData)
+    ? await findRelatedBuyerLeads(data.companyId, deal.leadId, buyerProfiles)
+    : [];
+  const sourceFields = resolveDealSourceFields(deal, leadData, buyerLeads);
+
+  if (
+    (sourceFields.fuenteUbicacionInicial && sourceFields.fuenteUbicacionInicial !== deal.fuenteUbicacionInicial) ||
+    (sourceFields.fuenteUbicacion && sourceFields.fuenteUbicacion !== deal.fuenteUbicacion)
+  ) {
+    void ref.set(sourceFields, { merge: true }).catch((err) =>
+      logger.warn('[Deals] No se pudo persistir fuente de ubicación en getDeal', { dealId: deal.id, error: String(err) })
+    );
+  }
 
   return {
     deal: {
       ...serializeDeal(deal),
+      ...sourceFields,
       advisorName: advisor.name,
       leadName,
       buyerProfiles,
@@ -494,7 +660,7 @@ export const saveDealBuyers = onCall({ region: 'us-central1', timeoutSeconds: 30
     }));
   });
 
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,
@@ -505,6 +671,23 @@ export const saveDealBuyers = onCall({ region: 'us-central1', timeoutSeconds: 30
     lines: savedActivityLines,
     createdAt: now,
   });
+
+  try {
+    const leadSnapAfter = await leadRef(data.companyId, deal.leadId).get();
+    const primaryLeadAfter = leadSnapAfter.exists ? (leadSnapAfter.data() as LeadSourceSnapshot) : null;
+    if (needsBuyerSourceLookup(deal, primaryLeadAfter)) {
+      const buyerLeads = await findRelatedBuyerLeads(data.companyId, deal.leadId, data.buyers);
+      const sourceFields = resolveDealSourceFields(deal, primaryLeadAfter, buyerLeads);
+      if (
+        (sourceFields.fuenteUbicacionInicial && sourceFields.fuenteUbicacionInicial !== deal.fuenteUbicacionInicial) ||
+        (sourceFields.fuenteUbicacion && sourceFields.fuenteUbicacion !== deal.fuenteUbicacion)
+      ) {
+        await dealRef.set(sourceFields, { merge: true });
+      }
+    }
+  } catch (srcErr) {
+    logger.warn('[Deals] No se pudo cruzar fuente de ubicación con compradores', { dealId: data.dealId, error: String(srcErr) });
+  }
 
   logger.info('[Deals] Compradores guardados', { companyId: data.companyId, dealId: data.dealId, buyers: ids.length });
   return { ok: true as const };
@@ -629,7 +812,7 @@ export const uploadDealAttachment = onCall(
       throw err;
     }
 
-    await syncDealActivityToLeadAndSmartHome({
+    await syncDealActivityToLead({
       companyId: data.companyId,
       leadId: deal.leadId,
       dealId: deal.id,
@@ -701,7 +884,7 @@ export const deleteDealAttachment = onCall({ region: 'us-central1', timeoutSecon
     }));
   });
   await storage.bucket().file(attachment.storagePath).delete({ ignoreNotFound: true });
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,
@@ -799,7 +982,7 @@ export const cancelDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,
@@ -922,7 +1105,7 @@ export const reassignDealAdvisor = onCall({ region: 'us-central1', timeoutSecond
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,
@@ -1003,7 +1186,7 @@ export const setDealBenefitExemption = onCall({ region: 'us-central1', timeoutSe
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,
@@ -1017,5 +1200,129 @@ export const setDealBenefitExemption = onCall({ region: 'us-central1', timeoutSe
 
   return {
     benefitExemption: exemption ? { ...exemption, updatedAt: now.toMillis() } : null,
+  };
+});
+
+const UpdateDealFuenteSchema = z.object({
+  companyId:       z.string().min(1),
+  dealId:          z.string().min(1),
+  fuenteUbicacion: z.string().trim().min(2).max(120),
+});
+
+/**
+ * Permite actualizar o corregir la fuente de ubicación del negocio (p. ej. cuando el
+ * cliente entró por pauta desde otro teléfono y el contacto se creó manualmente con
+ * "Trabajo de campo"). Si el dato ya tenía una fuente automática/no genérica de ingreso,
+ * `fuenteUbicacionInicial` nunca se sobrescribe para no perder el origen por el que entró.
+ */
+export const updateDealFuente = onCall({ region: 'us-central1', timeoutSeconds: 30 }, async (request) => {
+  const ctx = requireAuth(request);
+  requireRole(ctx, WRITE_ROLES);
+  const data = parseInput(UpdateDealFuenteSchema, request.data, 'actualizar la fuente de ubicación');
+  assertCompany(ctx, data.companyId);
+
+  const { ref, deal } = await loadDeal(ctx, data.companyId, data.dealId);
+  if (deal.status === 'anulado') {
+    throw new HttpsError('failed-precondition', 'No se puede modificar la fuente de un negocio anulado.');
+  }
+  if (deal.status === 'promesa_firmada' && !isAdmin(ctx)) {
+    throw new HttpsError('permission-denied', 'Solo administración puede corregir la fuente de un negocio con promesa firmada.');
+  }
+
+  const nextFuente = data.fuenteUbicacion.replace(/\s+/g, ' ').trim();
+  const [actor, leadSnap] = await Promise.all([
+    userDisplayName(data.companyId, ctx.uid),
+    leadRef(data.companyId, deal.leadId).get(),
+  ]);
+  const leadData = leadSnap.exists ? (leadSnap.data() as LeadSourceSnapshot) : null;
+  const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const prevEntry = clean(deal.fuenteUbicacionInicial) || resolveLeadEntryFuente(leadData);
+  const prevCurrent = clean(deal.fuenteUbicacion) || resolveLeadCurrentFuente(leadData) || prevEntry;
+  const prevWasGeneric = isGenericManualFuente(
+    prevEntry,
+    deal.leadSource || leadData?.firstTouch?.source || leadData?.source,
+  );
+  const shouldReplaceInitial = prevWasGeneric || Boolean(deal.fuenteUbicacionCorregida);
+  const nextEntry = shouldReplaceInitial ? nextFuente : prevEntry;
+
+  if (prevCurrent === nextFuente && clean(deal.fuenteUbicacionInicial) === nextEntry) {
+    return {
+      ok: true as const,
+      fuenteUbicacion: nextFuente,
+      fuenteUbicacionInicial: nextEntry,
+    };
+  }
+
+  const now = Timestamp.now();
+  const lines = [
+    `Fuente: “${prevCurrent || 'Sin registrar'}” → “${nextFuente}”`,
+    ...(!shouldReplaceInitial && nextEntry && nextEntry !== nextFuente
+      ? [`Fuente original de ingreso conservada: ${nextEntry}`]
+      : []),
+  ];
+
+  const batch = db.batch();
+  batch.set(ref, {
+    fuenteUbicacion: nextFuente,
+    fuenteUbicacionInicial: nextEntry,
+    fuenteUbicacionManual: true,
+    ...(shouldReplaceInitial ? { fuenteUbicacionCorregida: true } : {}),
+    updatedAt: now,
+  }, { merge: true });
+
+  if (leadSnap.exists) {
+    const leadPatch: Record<string, unknown> = {
+      fuenteUbicacion: nextFuente,
+      'metadata.fuenteUbicacion': nextFuente,
+      updatedAt: now,
+    };
+    const leadEntry = resolveLeadEntryFuente(leadData);
+    const leadWasGeneric = isGenericManualFuente(leadEntry, leadData?.firstTouch?.source || leadData?.source);
+    if (leadWasGeneric || deal.fuenteUbicacionCorregida) {
+      leadPatch.fuenteUbicacionInicial = nextFuente;
+      leadPatch['metadata.fuenteUbicacionInicial'] = nextFuente;
+    } else if (leadEntry && !clean(leadData?.fuenteUbicacionInicial)) {
+      leadPatch.fuenteUbicacionInicial = leadEntry;
+      leadPatch['metadata.fuenteUbicacionInicial'] = leadEntry;
+    }
+    batch.update(leadRef(data.companyId, deal.leadId), leadPatch);
+  }
+
+  batch.set(dealActivityRef(data.companyId, deal.leadId), dealActivityDoc({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'source_updated',
+    title: 'Fuente de ubicación actualizada',
+    lines,
+    createdAt: now,
+  }));
+
+  await batch.commit();
+  await syncDealActivityToLead({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'source_updated',
+    title: 'Fuente de ubicación actualizada',
+    lines,
+    createdAt: now,
+  });
+
+  logger.info('[Deals] Fuente de ubicación actualizada', {
+    companyId: data.companyId,
+    dealId: deal.id,
+    fuenteUbicacion: nextFuente,
+    fuenteUbicacionInicial: nextEntry,
+  });
+
+  return {
+    ok: true as const,
+    fuenteUbicacion: nextFuente,
+    fuenteUbicacionInicial: nextEntry,
   };
 });

@@ -276,6 +276,16 @@ export interface Deal {
   advisorId:   string;
   /** Proyecto elegido al crear el negocio (antes de apartar lote). */
   projectId?:  string;
+  /** Fuente de ubicación vigente del prospecto asociada al negocio. */
+  fuenteUbicacion?: string;
+  /** Fuente de ubicación con la que entró originalmente el dato al CRM (no se pierde). */
+  fuenteUbicacionInicial?: string;
+  /** true si se definió o corrigió manualmente desde el negocio. */
+  fuenteUbicacionManual?: boolean;
+  /** true cuando la fuente inicial venía genérica ("Trabajo de campo") y se corrigió en el negocio. */
+  fuenteUbicacionCorregida?: boolean;
+  /** Canal técnico de origen del lead ('whatsapp', 'meta_ads', 'web', 'manual', ...). */
+  leadSource?: string;
   status:      DealStatus;
   buyers:      DealBuyer[];
   buyerNames?: string[];   // denormalizado para listados
@@ -292,6 +302,11 @@ export interface Deal {
   cancelledBy?:  string;
   cancelledAt?:  Timestamp;
   closedLeadAt?: Timestamp;
+  /**
+   * Fecha de VENTA para el informe comercial: cuando todos los compradores firmaron
+   * preventa y promesa (sin esperar a Meraki). Se marca una sola vez.
+   */
+  buyersSignedAt?: Timestamp;
   lotsBackfilled?: boolean;
   /** true mientras algún documento esté en firma (lo consulta la tarea periódica). */
   signaturePending?: boolean;

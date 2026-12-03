@@ -7,7 +7,6 @@ import { toNormalizedPhone } from '../utils/phone';
 import { leadsRepository }   from '../modules/leads/leads.repository';
 import { callsRepository }   from '../modules/calls/calls.repository';
 import { resolveCompanyIdForChannel } from '../modules/companies/companyRouting';
-import { postLeadSmartHomeBitacora } from '../modules/smarthome/smarthomeEvents.service';
 import { handleAutoCallResult } from '../modules/autocall/autoCall.service';
 import type { Call, CallStatus }   from '../modules/calls/calls.types';
 
@@ -76,13 +75,6 @@ function friendlyOutcome(stage: string | undefined): string | undefined {
     'call-ia-citapresencial':  'Cita presencial',
   };
   return map[stage.toLowerCase().trim()] ?? stage;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([
-    promise,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
-  ]);
 }
 
 async function closePendingDaptaCalls(
@@ -253,8 +245,6 @@ async function processDaptaCall(body: Json): Promise<void> {
     raw: root,
   };
 
-  let callIdForBitacora: string | null = existing?.id ?? null;
-  const shouldPostSmartHomeBitacora = !existing?.smartHomeBitacoraAt;
 
   if (existing) {
     await callsRepository.update(companyId, lead.id, existing.id, callData);
@@ -270,7 +260,6 @@ async function processDaptaCall(body: Json): Promise<void> {
       createdAt: now,
       ...callData,
     });
-    callIdForBitacora = created.id;
     await closePendingDaptaCalls(companyId, lead.id, created.id, callData);
     logger.info('[Dapta Webhook] Llamada registrada', { leadId: lead.id, externalId, status });
   }
@@ -280,32 +269,6 @@ async function processDaptaCall(body: Json): Promise<void> {
     lastMessageText: summary ? `📞 ${summary.slice(0, 80)}` : '📞 Llamada IA',
     lastMessageAt:   now,
   });
-
-  if (shouldPostSmartHomeBitacora && callIdForBitacora) {
-    try {
-      const posted = await withTimeout(postLeadSmartHomeBitacora(
-        lead,
-        [
-          'Llamada realizada por IA.',
-          outcome ? `Resultado: ${outcome}.` : `Estado: ${status}.`,
-          durationSec ? `Duracion: ${Math.round(durationSec)} segundos.` : '',
-          summary ? `Resumen: ${summary}` : '',
-          recordingUrl ? `Grabacion: ${recordingUrl}` : '',
-        ].filter(Boolean).join('\n')
-      ), 8000);
-      if (posted) {
-        await callsRepository.update(companyId, lead.id, callIdForBitacora, { smartHomeBitacoraAt: now });
-      } else if (posted === null) {
-        logger.warn('[Dapta Webhook] SmartHome bitacora omitida por timeout', { leadId: lead.id, callId: callIdForBitacora });
-      }
-    } catch (err) {
-      logger.warn('[Dapta Webhook] SmartHome bitacora no registrada', {
-        leadId: lead.id,
-        callId: callIdForBitacora,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
 
   // Si la llamada la disparó el modo automático, decidir el siguiente paso
   // (reintento si no contestó, seguimiento si quedó interesado sin cita).

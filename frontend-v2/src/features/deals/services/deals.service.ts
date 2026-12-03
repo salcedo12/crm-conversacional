@@ -94,6 +94,11 @@ export interface DealSummary {
   advisorId:     string;
   advisorName?:  string;
   leadName?:     string;
+  fuenteUbicacion?: string;
+  fuenteUbicacionInicial?: string;
+  fuenteUbicacionManual?: boolean;
+  fuenteUbicacionCorregida?: boolean;
+  leadSource?:   string;
   projectId?:    string;
   status:        DealStatus;
   buyers:        Array<{ clientId: string; order: number }>;
@@ -292,7 +297,11 @@ export async function findClientByIdentification(
 }
 
 export async function saveDealBuyers(companyId: string, dealId: string, buyers: ClientInput[]): Promise<void> {
-  await _saveBuyers({ companyId, dealId, buyers });
+  // httpsCallable manda los `undefined` como `null` y el backend los rechaza: se omiten.
+  const clean = buyers.map((b) => Object.fromEntries(
+    Object.entries(b).filter(([, v]) => v !== undefined && v !== null),
+  ) as unknown as ClientInput);
+  await _saveBuyers({ companyId, dealId, buyers: clean });
 }
 
 export async function cancelDeal(companyId: string, dealId: string, reason: string): Promise<void> {
@@ -797,6 +806,23 @@ export async function setDealBenefitExemption(
   reason?: string,
 ): Promise<DealBenefitExemption | null> {
   return (await _setBenefitExemption({ companyId, dealId, waived, ...(reason?.trim() ? { reason: reason.trim() } : {}) })).data.benefitExemption;
+}
+
+const _updateDealFuente = httpsCallable<
+  { companyId: string; dealId: string; fuenteUbicacion: string },
+  { ok: true; fuenteUbicacion: string; fuenteUbicacionInicial: string }
+>(functions, 'updateDealFuente');
+
+export async function updateDealFuente(
+  companyId: string,
+  dealId: string,
+  fuenteUbicacion: string,
+): Promise<{ fuenteUbicacion: string; fuenteUbicacionInicial: string }> {
+  const res = await _updateDealFuente({ companyId, dealId, fuenteUbicacion: fuenteUbicacion.trim() });
+  return {
+    fuenteUbicacion: res.data.fuenteUbicacion,
+    fuenteUbicacionInicial: res.data.fuenteUbicacionInicial,
+  };
 }
 
 export interface DocuBlockCountry { name: string; cities: string[] }

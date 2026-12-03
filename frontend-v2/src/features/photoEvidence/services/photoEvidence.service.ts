@@ -1,17 +1,12 @@
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { storage, db } from '@/config/firebase';
+import { httpsCallable } from 'firebase/functions';
+import { storage, db, functions } from '@/config/firebase';
 import { listLeadsPage } from '@/features/leads/services/leadsPage.service';
 import { listAdvisors, type Advisor } from '@/features/leads/services/advisors.service';
 import { createContact } from '@/features/inbox/services/contacts.service';
-import { generateLeadDossier } from '@/features/leads/services/leadDossier.service';
-import { updateLead } from '@/features/leads/services/leads.service';
-import {
-  postSmartHomeLeadBitacora,
-  listSmartHomeAdvisors,
-  type SmartHomeAdvisor,
-} from '@/features/leads/services/smartHome.service';
 import type {
+  EvidenceAttachmentItem,
   PhotoEvidenceItem,
   SearchLeadResult,
   SubmitPhotoEvidenceInput,
@@ -84,7 +79,6 @@ export async function getLeadEvidencesFromFirestore(companyId: string, leadId: s
         authorId: (data.uploadedBy || '') as string,
         authorName: (data.uploadedByName || 'Asesor') as string,
         createdAt: createdAtMs,
-        smartHomeSynced: true,
       };
     });
   } catch (err) {
@@ -93,24 +87,15 @@ export async function getLeadEvidencesFromFirestore(companyId: string, leadId: s
   }
 }
 
-function cleanText(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
 /**
- * Busca un contacto por número de teléfono cruzando el CRM local y SmartHome (BI en tiempo real).
+ * Busca un contacto por número de teléfono en el CRM.
  */
 export async function searchLeadForPhotoEvidence(
   companyId: string,
   phone: string,
   currentUserId?: string,
-  currentUserName?: string,
-  _isAdmin?: boolean
+  _currentUserName?: string,
+  isAdmin?: boolean
 ): Promise<SearchLeadResult> {
   const cleanPhone = phone.trim();
   const digits = cleanPhone.replace(/\D/g, '');
@@ -132,8 +117,8 @@ export async function searchLeadForPhotoEvidence(
       ? `+57${digits}`
       : cleanPhone;
 
-  // 1. Buscar primero en los leads locales del CRM y asesores SmartHome
-  const [leadResult, advisors, shAdvisors] = await Promise.all([
+  // 1. Buscar en los leads del CRM
+  const [leadResult, advisors] = await Promise.all([
     listLeadsPage({
       companyId,
       pageSize: 20,
@@ -154,7 +139,6 @@ export async function searchLeadForPhotoEvidence(
       return { leads: [] };
     }),
     listAdvisors(companyId).catch(() => [] as Advisor[]),
-    listSmartHomeAdvisors(companyId).catch(() => [] as SmartHomeAdvisor[]),
   ]);
 
   let foundLead = leadResult.leads.find((l) => {
@@ -165,7 +149,7 @@ export async function searchLeadForPhotoEvidence(
     return false;
   }) ?? leadResult.leads[0];
 
-  // 2. Si no existe en el CRM local, creamos el contacto en el CRM para poder consultar SmartHome
+  // 2. Si no existe en el CRM, se crea el contacto para poder registrarle la evidencia
   if (!foundLead) {
     try {
       const createRes = await createContact({
@@ -201,119 +185,17 @@ export async function searchLeadForPhotoEvidence(
     };
   }
 
-  // 3. Consultar radiografía en tiempo real en SmartHome (BI + bitácora)
-  let smartHomeName = '';
-  let smartHomeAdvisor = '';
-  let smartHomeStage = '';
-  let smartHomeScore: number | null = null;
-  let smartHomeEvents: Array<{ date: string; content: string; action: string; system: boolean }> = [];
-  let smartHomeFound = false;
-
-  try {
-    const dossier = await generateLeadDossier(companyId, foundLead.id, false);
-    if (dossier?.smartHome && dossier.smartHome.found) {
-      smartHomeFound = true;
-      smartHomeName = dossier.smartHome.name || '';
-      smartHomeAdvisor = dossier.smartHome.advisor || dossier.smartHome.seller || '';
-      smartHomeStage = dossier.smartHome.stage || '';
-      smartHomeScore = typeof dossier.smartHome.score === 'number' ? dossier.smartHome.score : null;
-      if (Array.isArray(dossier.smartHome.events)) {
-        smartHomeEvents = dossier.smartHome.events.slice(0, 15).map((e) => ({
-          date: e.date || '',
-          content: e.content || '',
-          action: e.action || 'Bitácora',
-          system: Boolean(e.system),
-        }));
-
-        // Analizar en tiempo real si el cliente fue reasignado o cambiado de asesor
-        for (const evt of dossier.smartHome.events) {
-          const text = (evt.content || '').trim();
-          if (!text) continue;
-
-          const changeMatch = text.match(/(?:cambiado\s+(?:el\s+)?asesor(?:\s+comercial)?|reasignado(?:\s+el\s+prospecto)?)\s+(?:de\s+.+?\s+)?a\s+([A-Za-zÁÉÍÓÚáéíóúñÑ\s]+?)(?:\s+desde\s+el\s+API|\.|$)/i)
-            || text.match(/asesor\s+asignado(?:\s+es)?(?:\s*:)?\s+([A-Za-zÁÉÍÓÚáéíóúñÑ\s]+?)(?:\.|$)/i)
-            || text.match(/(?:se\s+ha\s+asignado|asignado)(?:\s+el\s+asesor\s+comercial)?\s+(?:a\s+)?([A-Za-zÁÉÍÓÚáéíóúñÑ\s]+?)(?:\s+desde\s+el\s+API|\.|$)/i);
-
-          if (changeMatch && changeMatch[1]?.trim()) {
-            const candidateName = changeMatch[1].trim();
-            if (shAdvisors.length > 0) {
-              const matchedSh = shAdvisors.find((a) => {
-                const full = cleanText(a.name);
-                const cand = cleanText(candidateName);
-                return full === cand || cand.includes(full) || full.includes(cand);
-              });
-              if (matchedSh?.name) {
-                smartHomeAdvisor = matchedSh.name;
-                break;
-              }
-            }
-            smartHomeAdvisor = candidateName;
-            break;
-          }
-        }
-
-        // Si hay eventos de activación con userId, verificar contra asesores de SmartHome
-        for (const evt of dossier.smartHome.events) {
-          if (evt.userId && shAdvisors.length > 0) {
-            if (/cliente asignado|se ha activado el prospecto|inicia el seguimiento|cambiado el asesor|reasignado/i.test(evt.content || '')) {
-              const matchedSh = shAdvisors.find((a) => a.userId === evt.userId);
-              if (matchedSh && matchedSh.name) {
-                smartHomeAdvisor = matchedSh.name;
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      // Actualizar nombre o asesor en el CRM si lo descubrimos desde SmartHome
-      if (smartHomeName && foundLead.name !== smartHomeName) {
-        updateLead({
-          companyId,
-          leadId: foundLead.id,
-          name: smartHomeName,
-        }).catch(() => {});
-        foundLead.name = smartHomeName;
-      }
-    }
-  } catch (dossierErr) {
-    console.warn('[photoEvidence.service] dossier query warning:', dossierErr);
-  }
-
   const assignedAdvisorObj = advisors.find((a) => a.id === foundLead.assignedTo);
-  const crmAdvisorName = assignedAdvisorObj?.displayName || assignedAdvisorObj?.email || '';
+  const assignedAdvisorName = assignedAdvisorObj?.displayName || assignedAdvisorObj?.email || 'Sin asignar';
 
-  // Priorizar siempre el asesor comercial real de SmartHome si el cliente existe allí
-  const assignedAdvisorName = smartHomeAdvisor
-    || (crmAdvisorName && !['Administrador', 'Admin'].includes(crmAdvisorName) ? crmAdvisorName : '')
-    || crmAdvisorName
-    || 'Sin asignar';
-
-  // 4. Validar permisos estrictos para subir evidencia:
-  // SmartHome solo permite subir bitácora si el asesor asignado al lead coincide con la sesión actual.
-  const cleanCurrentName = cleanText(currentUserName);
-  const cleanShAdvisor = cleanText(smartHomeAdvisor);
-
-  let isAdvisorOwner = false;
-  if (smartHomeAdvisor) {
-    if (cleanCurrentName && cleanShAdvisor) {
-      isAdvisorOwner = cleanCurrentName.includes(cleanShAdvisor) || cleanShAdvisor.includes(cleanCurrentName);
-    }
-  } else {
-    isAdvisorOwner = Boolean(currentUserId && foundLead.assignedTo === currentUserId);
-  }
-
-  const canUpload = isAdvisorOwner;
+  // 3. Permisos: el asesor asignado en el CRM o un administrador.
+  const canUpload = Boolean(isAdmin || (currentUserId && foundLead.assignedTo === currentUserId));
 
   let permissionMessage = '';
   if (!canUpload) {
-    if (smartHomeAdvisor) {
-      permissionMessage = `Este contacto aparece asignado en SmartHome al asesor "${smartHomeAdvisor}". Como estás en la sesión de "${currentUserName || 'otro usuario'}", no tienes permiso para subir evidencias. Para registrar bitácora debes solicitar el cambio de asesor a tu nombre.`;
-    } else if (assignedAdvisorName !== 'Sin asignar') {
-      permissionMessage = `Este contacto está asignado al asesor ${assignedAdvisorName}. Solo el asesor asignado puede registrar evidencias fotográficas.`;
-    } else {
-      permissionMessage = 'No tienes permisos para registrar bitácora o evidencias en este cliente.';
-    }
+    permissionMessage = assignedAdvisorName !== 'Sin asignar'
+      ? `Este contacto está asignado al asesor ${assignedAdvisorName}. Solo el asesor asignado o un administrador puede registrar evidencias fotográficas.`
+      : 'No tienes permisos para registrar bitácora o evidencias en este cliente.';
   }
 
   // Obtener evidencias registradas previamente (tanto de Firestore como del caché local)
@@ -332,7 +214,7 @@ export async function searchLeadForPhotoEvidence(
     }
   }
 
-  const displayName = smartHomeName || foundLead.name || `Contacto ${formattedPhone}`;
+  const displayName = foundLead.name || `Contacto ${formattedPhone}`;
 
   return {
     found: true,
@@ -340,15 +222,9 @@ export async function searchLeadForPhotoEvidence(
       id: foundLead.id,
       name: displayName,
       phone: foundLead.phone || formattedPhone,
-      status: (smartHomeStage || foundLead.status || 'new') as never,
+      status: (foundLead.status || 'new') as never,
       assignedTo: foundLead.assignedTo ?? null,
       assignedAdvisorName,
-      smartHomeCustomerId: smartHomeFound ? 'ok' : (foundLead.smartHomeCustomerId ?? null),
-      smartHomeSyncError: foundLead.smartHomeSyncError ?? null,
-      smartHomeAdvisor: smartHomeAdvisor || null,
-      smartHomeStage: smartHomeStage || null,
-      smartHomeScore,
-      smartHomeEvents,
     },
     canUpload,
     message: permissionMessage,
@@ -394,8 +270,23 @@ export async function uploadEvidencePhoto(
 }
 
 /**
- * Envía la evidencia fotográfica: publica en SmartHome (con enlace corto) y guarda en Firestore.
+ * Registra la evidencia fotográfica en el CRM (fotos, bitácora del lead, nota de
+ * ficha técnica y último seguimiento) con la función postLeadEvidence.
  */
+const _postLeadEvidence = httpsCallable<
+  {
+    companyId: string;
+    leadId: string;
+    note?: string;
+    actionLabel?: string;
+    context?: string;
+    isAnEvent?: boolean;
+    scheduledDate?: string | null;
+    attachments: EvidenceAttachmentItem[];
+  },
+  { ok: boolean; shortUrls: string[] }
+>(functions, 'postLeadEvidence');
+
 export async function submitPhotoEvidence(
   input: SubmitPhotoEvidenceInput & {
     leadName?: string;
@@ -406,9 +297,6 @@ export async function submitPhotoEvidence(
     contentType?: string;
   }
 ): Promise<SubmitPhotoEvidenceResult> {
-  let smartHomeSynced = true;
-  let reason = '';
-
   const attachments = (input.attachments && input.attachments.length > 0)
     ? input.attachments
     : [
@@ -420,37 +308,27 @@ export async function submitPhotoEvidence(
         },
       ];
 
-  try {
-    const linkLines = attachments.map((att, idx) => `Foto ${idx + 1} (${att.fileName || 'imagen.jpg'}): ${att.downloadUrl}`);
-    await postSmartHomeLeadBitacora({
-      companyId: input.companyId,
-      leadId: input.leadId,
-      actionLabel: input.actionLabel || 'Visita Terreno Realizada',
-      context: input.context || 'Comercial',
-      eventContent: [
-        'Evidencia fotografica adjunta desde CRM Meraki',
-        input.notes.trim() ? input.notes.trim() : '',
-        ...linkLines,
-      ].filter(Boolean).join('\n'),
-      isAnEvent: input.isAnEvent || false,
-      scheduledDate: input.scheduledDate,
-    });
-    smartHomeSynced = true;
-  } catch (fbErr) {
-    smartHomeSynced = false;
-    reason = (fbErr as { message?: string })?.message || 'No se pudo sincronizar con SmartHome';
-  }
+  const res = await _postLeadEvidence({
+    companyId: input.companyId,
+    leadId: input.leadId,
+    note: input.notes.trim(),
+    actionLabel: input.actionLabel || 'Visita Terreno Realizada',
+    context: input.context || 'Comercial',
+    isAnEvent: input.isAnEvent || false,
+    scheduledDate: input.scheduledDate || null,
+    attachments,
+  });
 
   const evidenceId = `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   for (let i = 0; i < attachments.length; i++) {
     const att = attachments[i];
-    const subId = `${evidenceId}_${i}`;
     const record: PhotoEvidenceItem = {
-      id: subId,
+      id: `${evidenceId}_${i}`,
       leadId: input.leadId,
       leadName: input.leadName || 'Cliente',
       leadPhone: input.leadPhone || '',
       photoUrl: att.downloadUrl,
+      shortUrl: res.data.shortUrls?.[i],
       storagePath: att.storagePath,
       notes: input.notes.trim(),
       actionLabel: input.actionLabel || 'Visita Terreno Realizada',
@@ -460,18 +338,11 @@ export async function submitPhotoEvidence(
       authorId: input.authorId || '',
       authorName: input.authorName || 'Asesor',
       createdAt: Date.now(),
-      smartHomeSynced,
-      smartHomeResult: { ok: smartHomeSynced, reason },
     };
     saveLocalEvidenceRecord(input.companyId, record);
   }
 
-  return {
-    ok: true,
-    evidenceId,
-    smartHomeSynced,
-    smartHomeResult: { ok: smartHomeSynced, reason },
-  };
+  return { ok: true, evidenceId };
 }
 
 /**

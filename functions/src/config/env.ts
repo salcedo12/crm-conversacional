@@ -221,29 +221,9 @@ export const env = {
   metaCapiConfigured:  () => !!process.env.META_CAPI_DATASET_ID
     && (!!process.env.META_CAPI_ACCESS_TOKEN || !!process.env.META_ADS_ACCESS_TOKEN),
 
-  // ── SmartHome (asinpro) — crear leads/clientes en el CRM inmobiliario ──────
-  /** Base de la API de SmartHome. */
-  smartHomeApiBase:   () => process.env.SMARTHOME_API_BASE ?? 'https://api.smart-home.com.co',
-  /** Código de compañía en SmartHome (Grupo Constructor Meraki). */
-  smartHomeCompany:   () => process.env.SMARTHOME_COMPANY_CODE ?? 'ac00771c',
-  /** Código de proyecto destino (Laguna Mar). Todos los leads del CRM caen aquí. */
-  smartHomeProject:   () => process.env.SMARTHOME_PROJECT_CODE ?? '48c9266a',
-  /** moduleId de la unidad destino (cupo1). */
-  smartHomeModuleId:  () => process.env.SMARTHOME_MODULE_ID ?? 'b99d0adc-86f5-41a5-9991-3a1b70cdcee3',
-  /** locationSourceId de la fuente "WHATSAPP IA". */
-  smartHomeSourceId:  () => process.env.SMARTHOME_LOCATION_SOURCE_ID ?? '867605f8-7b33-4953-936f-17ddb6f6642a',
-  /** Valor del campo "Atendido En" en SmartHome. */
-  smartHomeAttendedIn: () => process.env.SMARTHOME_ATTENDED_IN ?? 'WhatsApp',
-  /** true = el trigger crea automáticamente cada lead nuevo en SmartHome. Empieza APAGADO. */
-  /** Servidor de archivos de SmartHome (FileHandler.ashx, descarga por prospectId + fileId). */
-  smartHomeStorageBase: () => process.env.SMARTHOME_STORAGE_BASE ?? 'https://storage.smart-home.com.co',
-  smartHomeBiBase: () => process.env.SMARTHOME_BI_BASE ?? 'https://manage.smart-home.com.co',
-  smartHomeBiUserId: () => process.env.SMARTHOME_BI_USER_ID ?? 'e4995136-7a0a-433c-8df6-b612a3e07c38',
-  smartHomeSyncEnabled: () => process.env.SMARTHOME_SYNC_ENABLED === 'true',
-
   /**
    * Base del redireccionador de evidencia fotográfica (función `ev`). La bitácora
-   * de SmartHome lleva `${evidenceLinkBase}/${code}` en vez de la URL larga de
+   * llevaba `${evidenceLinkBase}/${code}` en vez de la URL larga de
    * Firebase Storage, para que el enlace sea corto y fácil de revisar. Se puede
    * apuntar a un dominio corto propio con EVIDENCE_LINK_BASE si más adelante se
    * configura uno.

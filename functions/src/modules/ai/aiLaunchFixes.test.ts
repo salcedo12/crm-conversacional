@@ -354,3 +354,73 @@ describe('revisión 23-nov', () => {
     expect(m.detectsDeclineCue('No pues no te pregunto precios porque supongo que son súper elevadísimos')).toBe(true);
   });
 });
+
+describe('revisión 3-dic: quien no compra va a Servicio al Cliente', () => {
+  it('hojas de vida y empleo', async () => {
+    const m = await import('./aiOrchestrator.service');
+    for (const t of [
+      'Hola buenas noches, estoy interesada en la vacante, anexo mi hoja de vida, quedo muy atenta',
+      'Es que era para solicitar empleo porque me dijeron que necesitaban oficiales de obra en mariquita',
+      'Buenas, quisiera trabajar con ustedes',
+    ]) expect(m.detectsJobSeeker(t)).toBe(true);
+    for (const t of ['Melgar', 'Vivo cerca de mi trabajo en Bogotá', 'Quiero un lote para vivir', '¿Cómo es la forma de pago?']) {
+      expect(m.detectsJobSeeker(t)).toBe(false);
+    }
+    expect(m.nonBuyerRedirect('empleo')).toMatch(/hojas de vida.*314 7868069.*servicioalcliente/s);
+  });
+  it('proveedores que antes no se reconocían', async () => {
+    const m = await import('./aiOrchestrator.service');
+    for (const t of [
+      '¡Buen día! Habla Valentina de Trefiaceros AYC. Te escribo para ofrecerte todo tipo de material para construcción. Te cotizamos sin ningún compromiso',
+      'No estamos interesados en invertir: somos Integra Supply y le escribimos a Carolina Melo por las botas de dotación para el personal de Meraki',
+      'Mi nombre es Vannessa Rodríguez, ejecutiva comercial de H&N Impermeables. Somos fabricantes y comercializadores de prendas impermeables',
+    ]) expect(m.detectsVendorPitch(t)).toBe(true);
+    for (const t of ['Me interesa el de Melgar', 'Quiero saber valores y métodos de pago', 'Somos una familia buscando lote']) {
+      expect(m.detectsVendorPitch(t)).toBe(false);
+    }
+    expect(m.needsPriceReference('No estamos interesados en invertir, le dejo la ficha y el precio de las botas', '¿En qué le ayudo?', [])).toBe(false);
+  });
+  it('reacciones, "no muchas gracias" y promesas de plano', async () => {
+    const m = await import('./aiOrchestrator.service');
+    expect(m.isReactionMessage('Reaccionó con 🙏')).toBe(true);
+    expect(m.isReactionMessage('Quitó su reacción')).toBe(true);
+    expect(m.isReactionMessage('Gracias 🙏')).toBe(false);
+    expect(m.detectsDeclineCue('No muchas gracias')).toBe(true);
+    expect(m.promisesPlano('Perfecto, puede revisar ambas etapas. Le enviaré primero el plano de *Mar Santorini* y luego el de *Mar Canarias*')).toBe(true);
+    expect(m.promisesPlano('¿Desea que le envíe el plano de disponibilidad?')).toBe(false);
+  });
+  it('saludo del exterior y varias preguntas', async () => {
+    const m = await import('./aiOrchestrator.service');
+    expect(m.leadSaysColombianCity(['Armenia Quindio'])).toBe(true);
+    expect(m.leadSaysColombianCity(['Vivo en Bogotá con mi familia'])).toBe(true);
+    expect(m.leadSaysColombianCity(['Melgar'])).toBe(false);
+    expect(m.leadSaysColombianCity(['DESDE Westenr Australia PERTH'])).toBe(false);
+    const ts = (n: number) => ({ toMillis: () => n });
+    const h = [
+      { id: 'a', direction: 'outbound', senderType: 'ai', content: 'Hola', createdAt: ts(1) },
+      ...['Ubicación', 'Área', 'Alcantarillado', 'Reaccionó con 👍', 'Financiación'].map((c, i) => ({ id: `l${i}`, direction: 'inbound', senderType: 'lead', content: c, createdAt: ts(2 + i) })),
+    ] as never[];
+    expect(m.leadBurstTexts(h)).toEqual(['Ubicación', 'Área', 'Alcantarillado', 'Financiación']);
+  });
+  it('mencionar una llamada no es pedirla', async () => {
+    const { detectHandoffMoment } = await import('./advisorHandoff');
+    const ts = (n: number) => ({ toMillis: () => n });
+    const msg = (id: string, who: string, content: string, t: number) => ({ id, direction: who === 'lead' ? 'inbound' : 'outbound', senderType: who, content, createdAt: ts(t), metadata: {} }) as never;
+    const a = msg('x', 'lead', 'Te escribo por la llamada de Kelly Londoño con Carolina Melo', 1);
+    expect(detectHandoffMoment([a, msg('y', 'ai', 'Gracias', 2)], 'x')).toBeNull();
+    const b = msg('z', 'lead', 'Prefiero una llamada mañana', 1);
+    expect(detectHandoffMoment([b, msg('w', 'ai', 'Claro', 2)], 'z')).toBe('llamada');
+  });
+});
+
+describe('quien no compra queda calificado de una vez', () => {
+  it('empleo, proveedor y servicio al cliente salen del embudo; una venta cerrada no se toca', async () => {
+    const f = await import('./aiFicha.service');
+    for (const kind of ['empleo', 'proveedor', 'servicio_cliente'] as const) {
+      const plan = f.fichaPlan(kind, { tags: [] });
+      expect(f.nextStageAndStatus({ status: 'new' }, plan)).toEqual({ pipelineStage: 'no_interesado_otra', status: 'lost' });
+      expect(f.nextStageAndStatus({ status: 'qualified', pipelineStage: 'cotizacion' }, plan)).toEqual({ pipelineStage: 'no_interesado_otra', status: 'lost' });
+      expect(f.nextStageAndStatus({ status: 'closed', pipelineStage: 'firma' }, plan)).toEqual({});
+    }
+  });
+});

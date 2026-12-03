@@ -69,7 +69,7 @@ export const CommercialAssistantDrawer: React.FC<CommercialAssistantDrawerProps>
     {
       id: 'welcome',
       role: 'assistant',
-      content: `### 🤖 Copiloto de Inteligencia Comercial Meraki\nHola. Soy tu asistente ejecutivo impulsado por **GPT-4o**. Estoy conectado en tiempo real a las bases de datos de Firestore y SmartHome para auditar:\n\n* **📢 Pautas y Anuncios**: Rendimiento de Meta Ads, ganchos persuasivos y atribución.\n* **📞 Auditoría de Chats y Fichas**: Prospectos que nunca contestaron vs fichas sin marcar por los asesores.\n* **📍 Visitas a Proyectos**: Bitácoras en sala de ventas y proyectos como Río Claro o Casa Club.\n* **🎯 Cumplimiento de Metas**: Ranking de los 11 asesores frente a 100 captaciones y 3 ventas.\n\nElige una de las auditorías rápidas arriba o escribe tu consulta comercial.`,
+      content: `### 🤖 Copiloto de Inteligencia Comercial Meraki\nHola. Soy tu asistente ejecutivo impulsado por **GPT-4o**. Estoy conectado en tiempo real a la base de datos del CRM para auditar:\n\n* **📢 Pautas y Anuncios**: Rendimiento de Meta Ads, ganchos persuasivos y atribución.\n* **📞 Auditoría de Chats y Fichas**: Prospectos que nunca contestaron vs fichas sin marcar por los asesores.\n* **📍 Visitas a Proyectos**: Bitácoras en sala de ventas y proyectos como Río Claro o Casa Club.\n* **🎯 Cumplimiento de Metas**: Ranking de los 11 asesores frente a 100 captaciones y 3 ventas.\n\nElige una de las auditorías rápidas arriba o escribe tu consulta comercial.`,
       timestamp: Date.now(),
     },
   ]);

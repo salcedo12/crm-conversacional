@@ -17,7 +17,9 @@ import {
 } from '../services/deals.service';
 import { isAttachmentFromOtherLot } from '../utils/documentLot';
 import { computeSeparationProgress, referralName } from '../utils/paymentPlan';
-import { listSmartHomeSales, syncSmartHomeSalesNow, type InventoryOnlySale, type SmartHomeSale } from '../services/smarthomeSales.service';
+import { LeadSourceBadge } from '@/features/leads/components/LeadSourceBadge';
+import type { LeadSource } from '@/features/inbox/types';
+import { listSmartHomeSales, type InventoryOnlySale, type SmartHomeSale } from '../services/smarthomeSales.service';
 import { NewDealByPhoneModal } from '../components/NewDealByPhoneModal';
 import { SmartHomeSalesPanel } from '../components/SmartHomeSalesPanel';
 
@@ -155,7 +157,6 @@ export function DealsPage() {
   const [shSales, setShSales] = useState<SmartHomeSale[]>([]);
   const [shEnabled, setShEnabled] = useState(false);
   const [shLastSync, setShLastSync] = useState<number | null>(null);
-  const [shSyncing, setShSyncing] = useState(false);
   const [shInventoryOnly, setShInventoryOnly] = useState<InventoryOnlySale[]>([]);
   const [shInventoryCheckedAt, setShInventoryCheckedAt] = useState<number | null>(null);
   const [creatingDeal, setCreatingDeal] = useState(false);
@@ -182,23 +183,6 @@ export function DealsPage() {
     const failed = crm.status === 'rejected' ? crm.reason : smartHome.status === 'rejected' ? smartHome.reason : null;
     if (failed) setError(failed instanceof Error ? failed.message : 'No se pudieron cargar los negocios.');
     setLoading(false);
-  };
-
-  const syncSmartHome = async () => {
-    if (!companyId) return;
-    setShSyncing(true);
-    setError(null);
-    try {
-      const result = await syncSmartHomeSalesNow(companyId);
-      await loadSmartHome();
-      if (result.failedProjects?.length) {
-        setError(`SmartHome no respondió para ${result.failedProjects.join(', ')}. Se actualizó lo demás; vuelve a intentar en unos minutos.`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo traer la información de SmartHome.');
-    } finally {
-      setShSyncing(false);
-    }
   };
 
   useEffect(() => { void load(); }, [companyId]);
@@ -253,6 +237,8 @@ export function DealsPage() {
         deal.id,
         deal.leadName,
         deal.advisorName,
+        deal.fuenteUbicacionInicial,
+        deal.fuenteUbicacion,
         ...(deal.buyerNames ?? []),
         ...buyerIds,
         deal.lot?.sector,
@@ -267,13 +253,14 @@ export function DealsPage() {
 
   const exportCsv = () => {
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const header = ['ID', 'Estado', 'Compradores', 'Cédulas', 'Asesor', 'Proyecto', 'Sector', 'Lote', 'Código', 'Valor neto', 'Bono', 'Soportes faltantes', 'Actualizado'];
+    const header = ['ID', 'Estado', 'Compradores', 'Cédulas', 'Asesor', 'Fuente de ubicación', 'Proyecto', 'Sector', 'Lote', 'Código', 'Valor neto', 'Bono', 'Soportes faltantes', 'Actualizado'];
     const rows = filtered.map((deal) => [
       deal.id,
       DEAL_STATUS_LABELS[deal.status],
       deal.buyerNames?.join(' / ') || deal.leadName || '',
       deal.buyerProfiles.map((b) => `${b.identificationKind} ${b.identificationNumber}`).join(' / '),
       deal.advisorName || '',
+      deal.fuenteUbicacionInicial || deal.fuenteUbicacion || '',
       projectName(deal.lot?.projectId ?? deal.projectId),
       deal.lot?.sector || '',
       deal.lot?.lotNumber || '',
@@ -408,8 +395,6 @@ export function DealsPage() {
                 companyId={companyId}
                 isAdmin={isAdmin}
                 lastSyncAt={shLastSync}
-                syncing={shSyncing}
-                onSync={() => void syncSmartHome()}
                 onChanged={(updated) => setShSales((rows) => rows.map((row) => row.id === updated.id ? updated : row))}
               />
             )}
@@ -424,7 +409,7 @@ export function DealsPage() {
         <section className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:flex sm:flex-wrap">
           <label className="relative min-w-0 sm:min-w-[220px] sm:flex-1">
             <Search size={15} className="absolute left-3 top-2.5 text-zinc-500" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar comprador, cédula, lote, código o asesor" className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-xs text-zinc-100 outline-none focus:border-emerald-500/60" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar comprador, cédula, lote, código, fuente o asesor" className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-xs text-zinc-100 outline-none focus:border-emerald-500/60" />
           </label>
           <label className="relative min-w-0">
             <Filter size={14} className="absolute left-3 top-2.5 text-zinc-500" />
@@ -459,7 +444,19 @@ export function DealsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 break-words text-sm font-bold text-zinc-100">{deal.buyerNames?.join(', ') || deal.leadName || 'Sin compradores'}</p>
-                      <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-zinc-500"><UserRound size={11} className="shrink-0" /> <span className="truncate">{deal.advisorName || 'Asesor'} · {dateTime(deal.updatedAt)}</span></p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <UserRound size={11} className="shrink-0" />
+                          <span className="truncate">{deal.advisorName || 'Asesor'} · {dateTime(deal.updatedAt)}</span>
+                        </span>
+                        {(deal.fuenteUbicacionInicial || deal.fuenteUbicacion) && (
+                          <LeadSourceBadge
+                            source={((deal.leadSource as LeadSource) || 'whatsapp')}
+                            fuenteUbicacion={deal.fuenteUbicacionInicial || deal.fuenteUbicacion}
+                            size="sm"
+                          />
+                        )}
+                      </div>
                     </div>
                     <span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-bold ${STATUS_STYLE[deal.status]}`}>{DEAL_STATUS_LABELS[deal.status]}</span>
                   </div>

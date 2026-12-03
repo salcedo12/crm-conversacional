@@ -222,7 +222,7 @@ function buildInsights(
     insights.push({
       kind: 'info',
       title: 'No hay cierres registrados en el CRM',
-      detail: 'No se puede calcular ROAS ni costo por cierre. Marca como “Cerrado” los leads que se ganaron (o conéctalo con SmartHome) para medir el retorno real de cada anuncio.',
+      detail: 'No se puede calcular ROAS ni costo por cierre. Marca como “Cerrado” los leads que se ganaron para medir el retorno real de cada anuncio.',
     });
   }
 

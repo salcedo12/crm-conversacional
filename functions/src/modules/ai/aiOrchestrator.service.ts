@@ -227,7 +227,7 @@ export function buildPriceHoldReply(name: string, abroad: string | null): string
 /** Señales de que el lead no quiere avanzar ("no gracias", "no quiero para este lado", "muy caro", "ya compré"). */
 export function detectsDeclineCue(text: string): boolean {
   const t = normKey(text);
-  return /\b(NO GRACIAS|NO QUIERO|NO ME INTERESA|NO ESTOY INTERESAD[OA]|NO ME QUEDA|NO ME SIRVE|NO ME CONVIENE|YA COMPRE|NO TENGO (DINERO|PLATA|PRESUPUESTO|COMO)|(MUY|DEMASIADO|DEMASIADOS|SUPER|BASTANTE) (CAR[OA]S?|COSTOS[OA]S?|ELEVAD[OA]S?)|NO ME ALCANZA|POR AHORA NO|AHORA NO|NO POR AHORA|NO POR EL MOMENTO|LO VOY A PENSAR|LO PENSARE|NO ESTOY BUSCANDO)\b/.test(t) ||
+  return /\b(NO (MUCHAS |MIL )?GRACIAS|NO QUIERO|NO ME INTERESA|NO ESTOY INTERESAD[OA]|NO ESTAMOS INTERESAD[OA]S|NO BUSCAMOS INVERTIR|NO BUSCO INVERTIR|NO ME QUEDA|NO ME SIRVE|NO ME CONVIENE|YA COMPRE|NO TENGO (DINERO|PLATA|PRESUPUESTO|COMO)|(MUY|DEMASIADO|DEMASIADOS|SUPER|BASTANTE) (CAR[OA]S?|COSTOS[OA]S?|ELEVAD[OA]S?)|NO ME ALCANZA|POR AHORA NO|AHORA NO|NO POR AHORA|NO POR EL MOMENTO|LO VOY A PENSAR|LO PENSARE|NO ESTOY BUSCANDO)\b/.test(t) ||
     /\bNO (TIENE|TENGO|ALCANZA|ME ALCANZA|ME DA|DA)( [A-Z]+){0,3} PRESUPUESTO\b/.test(t) ||
     /\b(CARISIM|COSTOSISIM|ELEVADISIM)[A-Z]*\b/.test(t) ||
     /^NO( SENOR| SENORA| GRACIAS)?$/.test(t) ||
@@ -264,12 +264,70 @@ export function detectsVendorPitch(text: string): boolean {
   const t = normKey(text);
   const offers = /\b(OFRECEMOS|OFRECERLE|OFRECERLES|LE OFREZCO|LES OFREZCO|APOYAMOS A|AYUDAMOS A (LAS )?(CONSTRUCTORAS|EMPRESAS)|SOMOS UNA EMPRESA|NUESTRA EMPRESA|NUESTROS SERVICIOS|NUESTRA PLATAFORMA|PORTAFOLIO DE SERVICIOS|PROPUESTA COMERCIAL|ALIANZA COMERCIAL|SOY PROVEEDOR|SOMOS PROVEEDORES)\b/.test(t);
   const business = /\b(CONSTRUCTORAS?|SU EMPRESA|SUS PROYECTOS|PARA GRUPO CONSTRUCTOR|SERVICIOS|PLATAFORMA|SOFTWARE|MARKETING|PUBLICIDAD|SOLUCIONES|PROPIEDAD HORIZONTAL|ASAMBLEA)\b/.test(t);
-  return offers && business && t.split(/\s+/).length >= 10;
+  if (offers && business && t.split(/\s+/).length >= 10) return true;
+  // Proveedores que no usan las palabras de arriba (casos reales: Trefiaceros, Integra Supply, H&N).
+  return /\b(TE COTIZAMOS|LE COTIZAMOS|COTIZAMOS SIN|OFRECERTE|TE OFREZCO|TE OFRECEMOS|MATERIALE?S? (PARA|DE) (LA )?CONSTRUCCION|BOTAS DE DOTACION|DOTACION (PARA|DEL) (EL )?PERSONAL|FABRICANTES? Y COMERCIALIZADOR\w*|SOMOS FABRICANTES|EJECUTIV[OA] COMERCIAL DE|PARA EL PERSONAL DE MERAKI|FICHA TECNICA DE NUESTR\w*|SOMOS PROVEEDORES|SOY PROVEEDOR)\b/.test(t);
 }
 
-export const VENDOR_REPLY =
-  'Gracias por escribirnos. Este canal es exclusivo para la venta de terrenos en nuestros clubes de campo, así que por aquí no ' +
-  'gestionamos propuestas de proveedores. Le deseamos un excelente día.';
+/** Busca empleo o envía hoja de vida: no es un comprador. */
+export function detectsJobSeeker(text: string): boolean {
+  const t = normKey(text);
+  return /\b(HOJA DE VIDA|HOJAS DE VIDA|CURRICULUM|CURRICULO|LA VACANTE|UNA VACANTE|VACANTES|SOLICITAR (EMPLEO|TRABAJO)|BUSCO (EMPLEO|TRABAJO)|BUSCANDO (EMPLEO|TRABAJO)|OFERTA LABORAL|OFERTAS LABORALES|OPORTUNIDAD(ES)? LABORAL(ES)?|POSTULARME|ME POSTULO|TRABAJAR CON USTEDES|TRABAJAR EN (LA )?(EMPRESA|CONSTRUCTORA|MERAKI)|NECESITAN (PERSONAL|OFICIALES|AYUDANTES|OPERARIOS|MAESTROS)|OFICIAL(ES)? DE OBRA|PARA SOLICITAR EMPLEO)\b/.test(t);
+}
+
+const SERVICE_CONTACT =
+  '📲 WhatsApp: 314 7868069\n' +
+  '📧 Correo: servicioalcliente.grupomeraki@gmail.com';
+
+/** Respuesta única para quien no viene a comprar: lo remite a Servicio al Cliente y no sigue la conversación. */
+export function nonBuyerRedirect(kind: 'empleo' | 'proveedor'): string {
+  const what = kind === 'empleo' ? 'hojas de vida y vacantes' : 'propuestas de proveedores';
+  return `Gracias por escribirnos 😊 Este canal es exclusivo para la venta de terrenos. Para ${what}, comuníquese con nuestro equipo de Servicio al Cliente:\n\n` +
+    `${SERVICE_CONTACT}\n\nAllí le indicarán cómo continuar. ¡Que tenga un excelente día!`;
+}
+
+/** Compatibilidad: respuesta a proveedores. */
+export const VENDOR_REPLY = nonBuyerRedirect('proveedor');
+
+/** Mensajes del lead desde la última respuesta (IA o asesor): la ráfaga que se contesta ahora. */
+export function leadBurstTexts(history: Message[], _messageId?: string): string[] {
+  const out: string[] = [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    if (m.senderType === 'ai' || m.senderType === 'advisor') break;
+    if (m.direction === 'inbound' && m.senderType === 'lead' && (m.content ?? '').trim() && !isReactionMessage(m.content)) {
+      out.unshift(String(m.content).trim());
+    }
+  }
+  return out;
+}
+
+const COLOMBIAN_PLACES = /\b(COLOMBIA|BOGOTA|MEDELLIN|CALI|BARRANQUILLA|CARTAGENA|BUCARAMANGA|PEREIRA|MANIZALES|ARMENIA|QUINDIO|IBAGUE|NEIVA|HUILA|VILLAVICENCIO|TUNJA|BOYACA|GIRARDOT|FUSAGASUGA|SOACHA|ZIPAQUIRA|CUNDINAMARCA|CUCUTA|SANTA MARTA|MONTERIA|PASTO|POPAYAN|VALLEDUPAR|SINCELEJO|RIOHACHA|YOPAL|ANTIOQUIA|SANTANDER|RISARALDA|CALDAS)\b/;
+
+/**
+ * ¿El lead dijo que vive en Colombia aunque su número sea de afuera? ("Armenia Quindío", "vivo en
+ * Bogotá"). Los municipios de los clubes (Melgar, Mariquita, Alvarado) no cuentan: con ellos el
+ * cliente dice dónde quiere invertir, no dónde vive.
+ */
+export function leadSaysColombianCity(leadTexts: string[]): boolean {
+  return leadTexts.some((raw) => {
+    const t = normKey(raw);
+    if (!COLOMBIAN_PLACES.test(t)) return false;
+    if (/\b(VIVO EN|ESTOY EN|SOY DE|RESIDO EN|LES ESCRIBO DESDE|ESCRIBO DESDE|DESDE)\b/.test(t)) return true;
+    return t.split(' ').length <= 3; // respuesta corta a "¿desde qué ciudad nos escribe?"
+  });
+}
+
+/** "Reaccionó con 👍" / "Quitó su reacción": no es un mensaje nuevo que deba reemplazar la respuesta. */
+export function isReactionMessage(text: string | null | undefined): boolean {
+  return /^(Reaccionó con |Quitó su reacción)/.test(String(text ?? '').trim());
+}
+
+/** La IA dijo que enviaría el plano pero no llamó la herramienta (caso Nohra, 2-dic). */
+export function promisesPlano(text: string): boolean {
+  const t = normKey(text);
+  return /\b(LE ENVIARE|LE ENVIO|TE ENVIO|LE COMPARTO|LE COMPARTIRE|VOY A ENVIAR|VOY A COMPARTIR|ENSEGUIDA LE|EN UN MOMENTO LE|YA LE ENVIO|PRIMERO EL)\b.{0,60}\bPLANOS?\b/.test(t);
+}
 
 /**
  * ¿El lead nombró ese terreno? El modelo llegó a inventarlo: a "Y precios" respondió cotizando el
@@ -433,6 +491,8 @@ export function pricePitchText(config: Pick<AiConfig,
 export function needsPriceReference(leadText: string, aiReply: string, recentAiTexts: string[]): boolean {
   const t = normKey(leadText);
   if (!t || isAdPrefilledPriceRequest(leadText)) return false;
+  // Ni a quien dijo que no ni a proveedores (a Integra Supply le llegó el precio de los terrenos).
+  if (detectsDeclineCue(leadText) || detectsVendorPitch(leadText) || detectsJobSeeker(leadText)) return false;
   const asksPrice = /\b(PRECIO|PRECIOS|VALOR|VALORES|CUESTA|CUESTAN|COSTO|COSTOS|PRESIOS|ORECIO|CUANTO(?! (TIEMPO|DEMORA|QUEDA|HORAS?|MINUTOS|KM|KILOMETROS)))\b/.test(t);
   if (!asksPrice) return false;
   if (/\$\s?\d/.test(aiReply)) return false;
@@ -987,7 +1047,9 @@ export async function orchestrateAiResponse(
   //     mensaje en su historial). Así no contestamos 3 veces a 3 globos seguidos.
   await sleep(DEBOUNCE_MS);
   const latest = await messagesRepository.getLatest(companyId, leadId);
-  if (latest && latest.id !== messageId && latest.direction === 'inbound' && latest.senderType === 'lead') {
+  // Una reacción (👍, 🙏) no reemplaza el mensaje: antes "No muchas gracias" + 🙏 quedaba sin respuesta.
+  if (latest && latest.id !== messageId && latest.direction === 'inbound' && latest.senderType === 'lead' &&
+      !isReactionMessage(latest.content)) {
     logger.info('[AI] Mensaje más nuevo durante el debounce — lo maneja ese', { leadId, messageId, latestId: latest.id });
     return;
   }
@@ -1117,22 +1179,35 @@ export async function orchestrateAiResponse(
 
   // 2b-bis2. Proveedor ofreciendo servicios: no es un comprador. Se responde una vez, se califica
   //          como "no es cliente" y se pausa la IA (antes recibía bienvenida y seguimientos).
-  if (usesConsultiveAgent(config) && detectsVendorPitch(userMessage)) {
-    logger.info('[AI] Proveedor ofreciendo servicios — se califica y se pausa la IA', { leadId });
-    await saveAndSendAiResponse(companyId, leadId, lead, VENDOR_REPLY);
+  //          Lo mismo con quien busca empleo o manda hoja de vida: se le da el contacto de
+  //          Servicio al Cliente y no se sigue conversando.
+  const nonBuyer: 'empleo' | 'proveedor' | null = !usesConsultiveAgent(config) ? null
+    : detectsJobSeeker(userMessage) ? 'empleo'
+    : detectsVendorPitch(userMessage) ? 'proveedor'
+    : null;
+  if (nonBuyer) {
+    logger.info('[AI] No es comprador — se remite a Servicio al Cliente y se pausa la IA', { leadId, nonBuyer });
+    await saveAndSendAiResponse(companyId, leadId, lead, nonBuyerRedirect(nonBuyer));
     await recordAiFicha(companyId, leadId, {
-      kind: 'proveedor',
-      result: 'Proveedor ofreciendo servicios a la constructora; no es un comprador',
+      kind: nonBuyer,
+      result: nonBuyer === 'empleo'
+        ? 'Busca empleo / envió hoja de vida; se remitió a Servicio al Cliente'
+        : 'Proveedor ofreciendo servicios a la constructora; se remitió a Servicio al Cliente',
       nextAction: 'Sin seguimiento comercial',
       notes: `Mensaje: "${userMessage.replace(/\s+/g, ' ').slice(0, 200)}"`,
-      dedupeKey: 'proveedor',
+      dedupeKey: nonBuyer,
     });
     await followUpsRepository.cancelPendingForLead(companyId, leadId);
     await leadsRepository.update(companyId, leadId, {
       legalWelcomeSent: true,
       aiEnabled: false,
       aiDisabledAt: Timestamp.now(),
-      aiNoInterest: { category: 'no_califica', reason: 'Proveedor ofreciendo servicios', definitive: true, at: Timestamp.now() },
+      aiNoInterest: {
+        category: 'no_califica',
+        reason: nonBuyer === 'empleo' ? 'Busca empleo' : 'Proveedor ofreciendo servicios',
+        definitive: true,
+        at: Timestamp.now(),
+      },
     });
     await messagesRepository.markAiProcessed(companyId, leadId, messageId);
     return;
@@ -1216,9 +1291,14 @@ export async function orchestrateAiResponse(
       notes: `Mensaje del cliente: "${userMessage.slice(0, 200)}"`,
       dedupeKey: 'servicio_cliente',
     });
+        // No es una venta: Victoria no sigue la conversación (lo atiende Servicio al Cliente).
+        await followUpsRepository.cancelPendingForLead(companyId, leadId);
         await leadsRepository.update(companyId, leadId, {
           legalWelcomeSent: true,
           customerServiceRedirectedAt: Timestamp.now(),
+          aiNoInterest: { category: 'no_califica', reason: 'Consulta de Servicio al Cliente (no es prospecto)', definitive: true, at: Timestamp.now() },
+          aiEnabled: false,
+          aiDisabledAt: Timestamp.now(),
           ...aiHourlyPatch(freshLead, nowMs, windowActive, priorCount, 2),
         });
         await messagesRepository.markAiProcessed(companyId, leadId, messageId);
@@ -1329,8 +1409,13 @@ export async function orchestrateAiResponse(
       notes: `Mensaje del cliente: "${userMessage.slice(0, 200)}"`,
       dedupeKey: 'servicio_cliente',
     });
+    // No es una venta: Victoria no sigue la conversación (lo atiende Servicio al Cliente).
+    await followUpsRepository.cancelPendingForLead(companyId, leadId);
     await leadsRepository.update(companyId, leadId, {
       customerServiceRedirectedAt: Timestamp.now(),
+      aiNoInterest: { category: 'no_califica', reason: 'Consulta de Servicio al Cliente (no es prospecto)', definitive: true, at: Timestamp.now() },
+      aiEnabled: false,
+      aiDisabledAt: Timestamp.now(),
       ...aiHourlyPatch(freshLead, nowMs, windowActive, priorCount, 1),
     });
     await messagesRepository.markAiProcessed(companyId, leadId, messageId);
@@ -1939,12 +2024,33 @@ export async function orchestrateAiResponse(
     });
   }
 
-  if (isForeignPhone(lead.phone)) {
+  // Varias preguntas seguidas en una ráfaga (caso: ubicación, área, servicios, escritura y
+  // financiación en 6 globos): se contestan todas, no solo la última.
+  const burst = leadBurstTexts(longHistory, messageId);
+  if (burst.length >= 3 || (userMessage.match(/\?/g) ?? []).length >= 3) {
+    messages.push({
+      role: 'system',
+      content: `El lead envió varias preguntas seguidas: ${burst.map((t) => `"${t.slice(0, 80)}"`).join(', ')}. ` +
+        'Respóndelas TODAS en un solo mensaje, una línea corta por cada tema, sin omitir ninguna.',
+    });
+  }
+
+  const saidAbroad = longHistory.some((m) => m.senderType === 'ai' && /nos escriba desde/i.test(m.content ?? ''));
+  const livesInColombia = leadSaysColombianCity(longHistory.filter((m) => m.senderType === 'lead').map((m) => m.content ?? '').concat(userMessage));
+  if (isForeignPhone(lead.phone) && livesInColombia) {
+    messages.push({
+      role: 'system',
+      content: 'Aunque su número es de fuera de Colombia, el lead dijo que está en Colombia: NO le digas "desde el exterior" ni le hables de comprar desde allá.',
+    });
+  } else if (isForeignPhone(lead.phone)) {
     messages.push({
       role: 'system',
       content:
-        `El lead escribe ${abroadPhrase(lead.phone)} (número de fuera de Colombia). En tu primera respuesta reconócelo con calidez ` +
-        `(por ejemplo: "Qué bueno que nos escriba ${abroadPhrase(lead.phone)}"), sin preguntarle dónde vive. Cuando venga al caso, cuéntale que ` +
+        `El lead escribe ${abroadPhrase(lead.phone)} (número de fuera de Colombia). ` +
+        (saidAbroad
+          ? 'Ya se lo reconociste: NO vuelvas a decir "qué bueno que nos escriba desde…" en este mensaje. '
+          : `En tu primera respuesta reconócelo con calidez (por ejemplo: "Qué bueno que nos escriba ${abroadPhrase(lead.phone)}"), sin preguntarle dónde vive. `) +
+        'Cuando venga al caso, cuéntale que ' +
         'puede comprar desde allá: la firma de los documentos es electrónica, el pago es directo con la constructora y puede conocer el club ' +
         'sin viajar, con un recorrido por videollamada con un asesor. Su cita es por videollamada de Google Meet (salvo que pida una llamada).',
     });
@@ -2052,9 +2158,9 @@ export async function orchestrateAiResponse(
       ? [...APPOINTMENT_TOOLS, PORTAFOLIO_TOOL, AVANCE_OBRA_TOOL, NO_INTERES_TOOL, getCotizacionToolForCompany(config)]
       : [...APPOINTMENT_TOOLS, PORTAFOLIO_TOOL, AVANCE_OBRA_TOOL, NO_INTERES_TOOL];
 
-    const runCompletion = async (forceQuote: boolean) => {
+    const runCompletion = async (forceQuote: boolean, forceTool = 'enviar_cotizacion') => {
       const params = buildCompletionParamsForCompany(config, currentTurnHasImage, messages, toolsToUse);
-      if (forceQuote) params.tool_choice = { type: 'function', function: { name: 'enviar_cotizacion' } };
+      if (forceQuote) params.tool_choice = { type: 'function', function: { name: forceTool } };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return getOpenAIClient().chat.completions.create(params as any);
     };
@@ -2087,9 +2193,11 @@ export async function orchestrateAiResponse(
       ? ({ role: 'assistant', content: null, tool_calls: [forcedToolCall] } as unknown as OpenAI.Chat.Completions.ChatCompletionMessage)
       : completion?.choices[0]?.message;
     // La IA dijo que generaría/enviaría la cotización pero no llamó la herramienta: se fuerza una vez.
-    if (!forcedToolCall && config.quoteMode !== 'off' && !(choice?.tool_calls?.length) && promisesQuote(choice?.content ?? '')) {
-      logger.info('[AI] La IA prometió la cotización sin enviarla — se fuerza la herramienta', { leadId });
-      completion = await runCompletion(true);
+    const promisedQuote = config.quoteMode !== 'off' && promisesQuote(choice?.content ?? '');
+    const promisedPlano = promisesPlano(choice?.content ?? '');
+    if (!forcedToolCall && !(choice?.tool_calls?.length) && (promisedQuote || promisedPlano)) {
+      logger.info('[AI] La IA prometió enviar algo sin hacerlo — se fuerza la herramienta', { leadId, promisedQuote, promisedPlano });
+      completion = await runCompletion(true, promisedQuote ? 'enviar_cotizacion' : 'enviar_plano');
       usages.push(completion.usage);
       choice = completion.choices[0]?.message;
     }
@@ -3879,7 +3987,9 @@ async function runAppointmentTool(
 /** ¿Llegó un mensaje del lead posterior a este? (el último entrante del lead ya no es este). */
 async function newerLeadMessageArrived(companyId: string, leadId: string, messageId: string): Promise<boolean> {
   const recent = await messagesRepository.getRecent(companyId, leadId, 15).catch(() => [] as Message[]);
-  const lastLead = [...recent].reverse().find((m) => m.direction === 'inbound' && m.senderType === 'lead');
+  // Las reacciones no cuentan: el webhook las guarda ya procesadas y nunca generan respuesta propia.
+  const lastLead = [...recent].reverse().find((m) =>
+    m.direction === 'inbound' && m.senderType === 'lead' && !isReactionMessage(m.content));
   return !!lastLead && lastLead.id !== messageId;
 }
 

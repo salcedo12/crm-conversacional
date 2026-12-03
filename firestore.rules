@@ -235,7 +235,7 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // ── Ventas de SmartHome (copia sincronizada para reportes e informes) ──
+      // ── Ventas de SmartHome (copia histórica, solo consulta; ya no se sincroniza) ──
       match /smarthomeSales/{saleId} {
         allow read:  if inCompany(companyId);
         allow write: if false;

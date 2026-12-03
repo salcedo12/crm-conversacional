@@ -94,6 +94,9 @@ const CALLING_CODE_BY_ISO: Record<string, string> = {
   FR: '33', DE: '49', IT: '39', CH: '41', AU: '61',
   AE: '971', BO: '591', PY: '595', UY: '598', VE: '58',
   GT: '502', HN: '504', NI: '505', SV: '503', PT: '351',
+  // Abreviaturas propias de DocuBlock y demás países de su lista (2026-11-29).
+  UK: '44', RD: '1', NL: '31', BE: '32', AT: '43', PL: '48', TR: '90',
+  RO: '40', RU: '7', IL: '972', CN: '86', NZ: '64', AW: '297', CW: '599', BQ: '599',
 };
 
 /**
@@ -112,6 +115,21 @@ export function localCellphone(mobile: string, countryIso?: string): string {
     }
   }
   return digits.length === 12 && digits.startsWith('57') ? digits.slice(2) : digits;
+}
+
+/**
+ * Celular para el firmante. Si el indicativo del celular coincide con el país de residencia
+ * se manda local (como siempre ha funcionado). Si es de otro país (p. ej. +32 Bélgica con
+ * residencia Colombia) se manda con su indicativo, como pide la doc oficial ("+573001112233");
+ * sin indicativo DocuBlock le antepone el del país y el enlace llega a un número equivocado.
+ */
+export function signerCellphone(mobile: string, countryIso?: string): string {
+  const raw = String(mobile ?? '').trim();
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  const code = CALLING_CODE_BY_ISO[(countryIso || 'CO').trim().toUpperCase()];
+  if (raw.startsWith('+') && code && !digits.startsWith(code)) return `+${digits}`;
+  return localCellphone(mobile, countryIso);
 }
 
 /** Fecha 'YYYY-MM-DD' (DocuBlock la guarda así); acepta ISO completo. */

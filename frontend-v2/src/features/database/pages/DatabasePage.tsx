@@ -6,7 +6,6 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole } from '@/features/auth/types';
 import { Spinner } from '@/shared/components/Spinner';
 import { ExportLeadsModal } from '@/features/dashboard/components/ExportLeadsModal';
-import { syncSmartHomeLeadBitacora } from '@/features/leads/services/smartHome.service';
 import { reassignLead } from '@/features/leads/services/advisors.service';
 import { FichaTecnicaModal } from '@/features/calendar/components/FichaTecnicaModal';
 import { subscribeLeadSources } from '@/features/config/services/leadSources.service';
@@ -130,8 +129,6 @@ export function DatabasePage() {
   const [editingName, setEditingName] = useState(false);
   const [newNameVal, setNewNameVal] = useState('');
   const [savingName, setSavingName] = useState(false);
-  const [syncingBitacora, setSyncingBitacora] = useState(false);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [searchingRemote, setSearchingRemote] = useState(false);
 
   // Reasignación manual de asesor (para administradores)
@@ -157,7 +154,6 @@ export function DatabasePage() {
     if (selectedContact) {
       setNewNameVal(selectedContact.name || '');
       setEditingName(false);
-      setSyncMsg(null);
       setReassignAdvisorId(selectedContact.assignedTo || '');
       setReassignMsg(null);
 
@@ -177,9 +173,19 @@ export function DatabasePage() {
     setFuenteMsg(null);
     try {
       const docRef = doc(db, 'companies', companyId, 'leads', selectedContact.id);
+      const keepInitial =
+        !(selectedContact as any).fuenteUbicacionInicial &&
+        !selectedContact.metadata?.fuenteUbicacionInicial &&
+        prevFuente !== 'Sin especificar';
       await updateDoc(docRef, {
         fuenteUbicacion: trimmed,
         'metadata.fuenteUbicacion': trimmed,
+        ...(keepInitial
+          ? {
+              fuenteUbicacionInicial: prevFuente,
+              'metadata.fuenteUbicacionInicial': prevFuente,
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       });
 
@@ -296,56 +302,6 @@ export function DatabasePage() {
       setReassignMsg('❌ Error al reasignar prospecto.');
     } finally {
       setReassigning(false);
-    }
-  };
-
-  const handleSyncBitacoraFromApi = async () => {
-    if (!selectedContact || !companyId || syncingBitacora) return;
-    setSyncingBitacora(true);
-    setSyncMsg(null);
-    try {
-      const res = await syncSmartHomeLeadBitacora(companyId, selectedContact.id);
-      if (res.ok && res.bitacoras) {
-        setSelectedContact((prev) => {
-          if (!prev) return null;
-          return {
-            ...prev,
-            metadata: {
-              ...(prev.metadata || {}),
-              smarthomeBitacoras: res.bitacoras,
-              smarthomeProspectId: res.summary?.prospectId || prev.metadata?.smarthomeProspectId,
-              smarthomeAsesorOriginal: res.summary?.advisor || prev.metadata?.smarthomeAsesorOriginal,
-              smarthomeCicloVenta: res.summary?.saleCycle || prev.metadata?.smarthomeCicloVenta,
-              smarthomeEstadoSeguimiento: res.summary?.stage || prev.metadata?.smarthomeEstadoSeguimiento,
-            },
-          };
-        });
-        setContacts((prev) =>
-          prev.map((c) =>
-            c.id === selectedContact.id
-              ? {
-                  ...c,
-                  metadata: {
-                    ...(c.metadata || {}),
-                    smarthomeBitacoras: res.bitacoras,
-                    smarthomeProspectId: res.summary?.prospectId || c.metadata?.smarthomeProspectId,
-                    smarthomeAsesorOriginal: res.summary?.advisor || c.metadata?.smarthomeAsesorOriginal,
-                    smarthomeCicloVenta: res.summary?.saleCycle || c.metadata?.smarthomeCicloVenta,
-                    smarthomeEstadoSeguimiento: res.summary?.stage || c.metadata?.smarthomeEstadoSeguimiento,
-                  },
-                }
-              : c
-          )
-        );
-        setSyncMsg(`✅ ${res.message}`);
-      } else {
-        setSyncMsg(`⚠️ ${res.message || 'No se encontraron eventos en SmartHome para este teléfono.'}`);
-      }
-    } catch (err) {
-      console.error('[DatabasePage] Error syncing bitacora from API:', err);
-      setSyncMsg('❌ Error consultando la API de SmartHome.');
-    } finally {
-      setSyncingBitacora(false);
     }
   };
 
@@ -1224,26 +1180,10 @@ export function DatabasePage() {
               </div>
             </div>
 
-            {/* Bitácoras históricas y sincronización en vivo */}
+            {/* Bitácoras históricas */}
             <div className="mt-2">
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="text-xs font-semibold text-zinc-200">Historial de Bitácoras SmartHome</h4>
-                <button
-                  onClick={handleSyncBitacoraFromApi}
-                  disabled={syncingBitacora}
-                  className="px-2.5 py-1 text-[11px] rounded bg-sky-950/60 border border-sky-500/40 text-sky-300 hover:bg-sky-900/40 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                  title="Consultar la API de SmartHome y traer los seguimientos en tiempo real"
-                >
-                  {syncingBitacora ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                  {syncingBitacora ? 'Consultando API...' : 'Alimentar con API SmartHome'}
-                </button>
-              </div>
+              <h4 className="text-xs font-semibold text-zinc-200 mb-2">Historial de bitácoras</h4>
 
-              {syncMsg && (
-                <div className="p-2 mb-2 rounded text-xs bg-zinc-950 border border-zinc-800 text-zinc-300">
-                  {syncMsg}
-                </div>
-              )}
 
               {selectedContact.metadata?.smarthomeBitacoras && selectedContact.metadata.smarthomeBitacoras.length > 0 ? (
                 <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
@@ -1262,9 +1202,7 @@ export function DatabasePage() {
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-zinc-500 italic">
-                  No hay bitácoras registradas localmente. Pulsa <strong>"Alimentar con API SmartHome"</strong> para consultar el historial en vivo.
-                </p>
+                <p className="text-xs text-zinc-500 italic">No hay bitácoras registradas.</p>
               )}
             </div>
 

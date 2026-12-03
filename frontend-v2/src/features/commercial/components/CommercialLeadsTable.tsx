@@ -115,9 +115,16 @@ export function CommercialLeadsTable({
 
     try {
       const docRef = doc(db, 'companies', companyId, 'leads', lead.id);
+      const keepInitial = !(lead as any).fuenteUbicacionInicial && Boolean(currentVal.trim());
       await updateDoc(docRef, {
         fuenteUbicacion: trimmed,
         'metadata.fuenteUbicacion': trimmed,
+        ...(keepInitial
+          ? {
+              fuenteUbicacionInicial: currentVal.trim(),
+              'metadata.fuenteUbicacionInicial': currentVal.trim(),
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       });
 

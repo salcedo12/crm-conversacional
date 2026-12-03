@@ -26,6 +26,28 @@ export function defaultTypeSigns(signerTypes: SignerType[], buyerCount: number, 
 
 const key = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 
+/**
+ * Firmantes de Meraki que se marcan solos al enviar a firma (decisión del 2026-11-29):
+ * el representante (Jhon Esper) en secuencia 2 y Leidy como Avalador en secuencia 3.
+ * Se pueden desmarcar o cambiar en el formulario.
+ */
+const DEFAULT_COMPANY_SIGNERS: Array<{ name: string; iteration: number; typeSign?: string }> = [
+  { name: 'JHON ESPER TOLEDO', iteration: 2 },
+  { name: 'LEIDY LIZETH RAMIREZ', iteration: 3, typeSign: AVALADOR },
+];
+
+/** Responsable del envío por defecto. */
+const DEFAULT_RESPONSIBLE = 'MARIA ALEJANDRA PEDRAZA';
+
+export function defaultCompanySigner(name: string): { iteration: number; typeSign?: string } | undefined {
+  const k = key(name);
+  return DEFAULT_COMPANY_SIGNERS.find((s) => k.includes(s.name));
+}
+
+export function defaultResponsibleId(users: Array<{ id: string; name: string }>): string {
+  return users.find((u) => key(u.name).includes(DEFAULT_RESPONSIBLE))?.id ?? '';
+}
+
 /** Nombre del proyecto como aparece en los directorios de DocuBlock. */
 const PROJECT_DIRECTORY_NAMES: Record<string, string> = {
   'rio-claro': 'RIO CLARO',

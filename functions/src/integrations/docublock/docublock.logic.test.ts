@@ -4,13 +4,14 @@ import {
   buyerEndorsement,
   documentProgress,
   localCellphone,
+  signerCellphone,
   mergeSignerProgress,
   missingSignerData,
   userEndorsement,
   userRoleName,
   DOCUBLOCK_ORGANIZATION_ID,
 } from './docublock.logic';
-import { signatureDealStatus, formatSignatureStopActivity } from '../../modules/deals/dealSignature.logic';
+import { buyersSignedBothContracts, signatureDealStatus, formatSignatureStopActivity } from '../../modules/deals/dealSignature.logic';
 import { tramiteFields } from '../../modules/inventory/inventory.logic';
 import type { ClientProfile, DealDocument } from '../../modules/deals/deals.types';
 
@@ -33,6 +34,17 @@ test('comprador → firmante de DocuBlock (celular sin indicativo, correo en min
   expect(localCellphone('+13139772852', 'US')).toBe('3139772852');
   expect(localCellphone('+34641357991', 'ES')).toBe('641357991');
   expect(localCellphone('+525512345678', 'MX')).toBe('5512345678');
+  expect(localCellphone('+32465820228', 'BE')).toBe('465820228');
+  expect(localCellphone('+447700900123', 'UK')).toBe('7700900123');
+});
+
+test('celular extranjero con residencia de otro país se manda con indicativo', () => {
+  expect(signerCellphone('+32466334973', 'CO')).toBe('+32466334973');
+  expect(signerCellphone('+32466334973', 'BE')).toBe('466334973');
+  expect(signerCellphone('+573001112233', 'CO')).toBe('3001112233');
+  expect(signerCellphone('3001112233', 'CO')).toBe('3001112233');
+  expect(signerCellphone('+13139772852', 'US')).toBe('3139772852');
+  expect(signerCellphone('', 'CO')).toBe('');
 });
 
 test('usuario de Meraki en DocuBlock → firmante (secuencia 2, sin foto)', () => {
@@ -85,6 +97,23 @@ test('estado del negocio con preventa y promesa enviadas a la vez', () => {
   expect(signatureDealStatus({ status: 'preventa_en_firma', documents: [doc('preventa', 'firmado_parcial'), doc('promesa', 'firmado')] })).toBe('preventa_en_firma');
   expect(signatureDealStatus({ status: 'preventa_en_firma', documents: [doc('preventa', 'anulado'), doc('promesa', 'anulado')] })).toBe('plan_listo');
   expect(signatureDealStatus({ status: 'anulado', documents: [doc('preventa', 'en_firma')] })).toBe('anulado');
+});
+
+test('venta = compradores firmaron preventa y promesa (sin esperar a Meraki)', () => {
+  const s = (source: 'buyer' | 'docublock_user', signed: boolean) => ({ source, signed } as DealDocument['signature'] extends infer T ? T extends { signers: Array<infer S> } ? S : never : never);
+  const doc = (kind: 'preventa' | 'promesa', signatureStatus: DealDocument['signatureStatus'], signers: ReturnType<typeof s>[]) =>
+    ({ kind, version: 1, signatureStatus, docublockDocumentId: `${kind}-1`, signature: { signers } } as unknown as DealDocument);
+  const both = [s('buyer', true), s('buyer', true), s('docublock_user', false)];
+  // María Andrea / Juan Pablo: firmaron los dos compradores ambos documentos; falta Meraki → venta.
+  expect(buyersSignedBothContracts({ status: 'preventa_en_firma', documents: [doc('preventa', 'firmado_parcial', both), doc('promesa', 'firmado_parcial', both)] })).toBe(true);
+  // Los Ángeles 54: Edgar no ha firmado la promesa → todavía no.
+  expect(buyersSignedBothContracts({ status: 'preventa_en_firma', documents: [doc('preventa', 'firmado_parcial', both), doc('promesa', 'firmado_parcial', [s('buyer', true), s('buyer', false)])] })).toBe(false);
+  // Solo preventa enviada → no.
+  expect(buyersSignedBothContracts({ status: 'preventa_en_firma', documents: [doc('preventa', 'firmado', both)] })).toBe(false);
+  // Anulado o documento anulado → no.
+  expect(buyersSignedBothContracts({ status: 'anulado', documents: [doc('preventa', 'firmado', both), doc('promesa', 'firmado', both)] })).toBe(false);
+  expect(buyersSignedBothContracts({ status: 'plan_listo', documents: [doc('preventa', 'anulado', both), doc('promesa', 'firmado_parcial', both)] })).toBe(false);
+  expect(buyersSignedBothContracts({ status: 'promesa_firmada', documents: [doc('preventa', 'firmado', []), doc('promesa', 'firmado', [])] })).toBe(true);
 });
 
 test('lote en firma: TRAMITE sin vencimiento y marcado para que liberarLotes no lo suelte', () => {

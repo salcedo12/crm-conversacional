@@ -11,7 +11,7 @@ import { parseCivilDate } from '../modules/deals/civilDate';
 import { summarizePlan } from '../modules/deals/paymentPlan';
 import type { ClientProfile, DealLot, PaymentPlan } from '../modules/deals/deals.types';
 import { convertToPdf, DOCX_MIME } from './dealDocuments.function';
-import { resolveOwnerId, smartHomeEnabledForCompany } from '../modules/smarthome/smarthomeSync.service';
+import { resolveOwnerId, smartHomeEnabledForCompany, smartHomeSalesCol, smartHomeSalesStateRef } from '../modules/smarthomeSales/smarthomeSales.service';
 import {
   DEFAULT_IGNORED_PROSPECT_IDS,
   isSmartHomeManualUploadAllowed,
@@ -19,13 +19,12 @@ import {
   type SmartHomeExtraFileCategory,
   type SmartHomeSaleDoc,
 } from '../modules/smarthomeSales/smarthomeSales.logic';
-import { smartHomeSalesCol, smartHomeSalesStateRef, syncSmartHomeSales } from '../modules/smarthomeSales/smarthomeSales.service';
-import { copySmartHomeFiles, smartHomeFilesCol, type SmartHomeFileDoc } from '../modules/smarthomeSales/smarthomeFiles.service';
+import { smartHomeFilesCol, type SmartHomeFileDoc } from '../modules/smarthomeSales/smarthomeFiles.service';
 import { db, storage } from '../lib/admin';
 import { logger } from '../utils/logger';
 
 /**
- * Lotes vendidos en SmartHome (copia en Firestore que arma syncSmartHomeSales).
+ * Lotes vendidos en SmartHome: copia histórica en Firestore, SOLO CONSULTA (ya no se sincroniza).
  * Admin ve todos; el asesor solo los suyos (ownerId = su usuario de SmartHome).
  */
 
@@ -101,27 +100,6 @@ export const listSmartHomeSales = onCall({ region: 'us-central1', timeoutSeconds
     inventoryCheckedAt: millis(stateData.inventoryCheckedAt),
     inventoryOnly,
   };
-});
-
-export const syncSmartHomeSalesNow = onCall({ region: 'us-central1', timeoutSeconds: 540, memory: '1GiB' }, async (request) => {
-  const startedAt = Date.now();
-  const ctx = requireAuth(request);
-  requireRole(ctx, ADMIN_ROLES);
-  const data = parseInput(CompanySchema, request.data, 'sincronizar ventas de SmartHome');
-  assertCompany(ctx, data.companyId);
-  if (!(await smartHomeEnabledForCompany(data.companyId))) {
-    throw new HttpsError('failed-precondition', 'SmartHome no está activo para esta empresa.');
-  }
-  try {
-    const sync = await syncSmartHomeSales(data.companyId);
-    // Una tanda de copia de archivos con el tiempo que sobre (máx. 3 min); el resto
-    // lo sigue processSmartHomeFileCopy cada hora.
-    const budget = Math.min(180_000, 480_000 - (Date.now() - startedAt));
-    const files = budget > 10_000 ? await copySmartHomeFiles(data.companyId, budget) : { copied: 0, failed: 0, remaining: -1 };
-    return { ...sync, files };
-  } catch (err) {
-    throw new HttpsError('unavailable', err instanceof Error ? err.message : 'No se pudo sincronizar con SmartHome.');
-  }
 });
 
 const FileSchema = z.object({ companyId: z.string().min(1), fileId: z.string().min(1) });

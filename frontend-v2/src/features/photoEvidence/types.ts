@@ -16,12 +16,6 @@ export interface PhotoEvidenceItem {
   authorId:         string;
   authorName:       string;
   createdAt:        number | null;
-  smartHomeSynced:  boolean;
-  smartHomeResult?: {
-    ok: boolean;
-    reason?: string;
-    prospectId?: string;
-  } | null;
 }
 
 export interface SearchedLeadData {
@@ -31,13 +25,6 @@ export interface SearchedLeadData {
   status:              LeadStatus | string;
   assignedTo:          string | null;
   assignedAdvisorName: string;
-  smartHomeCustomerId: string | null;
-  smartHomeSyncError:  string | null;
-  smartHomeAdvisor?:   string | null;
-  smartHomeStage?:     string | null;
-  smartHomeScore?:     number | null;
-  smartHomeProject?:   string | null;
-  smartHomeEvents?:    Array<{ date: string; content: string; action: string; system: boolean }>;
 }
 
 export interface SearchLeadResult {
@@ -71,10 +58,4 @@ export interface SubmitPhotoEvidenceInput {
 export interface SubmitPhotoEvidenceResult {
   ok:              boolean;
   evidenceId:      string;
-  smartHomeSynced: boolean;
-  smartHomeResult?: {
-    ok: boolean;
-    reason?: string;
-    prospectId?: string;
-  } | null;
 }

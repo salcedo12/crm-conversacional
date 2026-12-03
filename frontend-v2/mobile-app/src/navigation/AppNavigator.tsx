@@ -268,9 +268,7 @@ function MainShell() {
     const opts = availableCompanies.map((c) => ({
       value: c.id,
       label: c.name,
-      subtitle: `${c.environment === 'demo' ? 'Demo' : 'Producción'} · ${c.channelRoutes.length} canales${
-        c.smartHomeEnabled ? ' · SmartHome' : ''
-      }`,
+      subtitle: `${c.environment === 'demo' ? 'Demo' : 'Producción'} · ${c.channelRoutes.length} canales`,
     }));
     if (
       companyId &&
@@ -450,7 +448,6 @@ function MainShell() {
                             {activeCompany.environment === 'demo' ? 'Demo' : 'Producción'}
                           </Text>
                           {` · ${activeCompany.channelRoutes.length} canales`}
-                          {activeCompany.smartHomeEnabled ? ' · SmartHome' : ''}
                         </Text>
                       )}
                       {companiesError && (

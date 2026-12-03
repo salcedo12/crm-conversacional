@@ -377,6 +377,7 @@ export function DealBuyersModal({ companyId, deal, lead, fallbackBuyers, onClose
                       <BuyerMobileInput
                         value={b.mobile}
                         residenceCountry={b.residenceCountry}
+                        docublockCountries={docublock.countries.map((c) => c.name)}
                         onChange={(mobile) => update(key, { mobile })}
                       />
                     </Field>
@@ -439,9 +440,10 @@ function splitMobile(raw: string): { iso: string; localDigits: string } {
   return { iso: 'co', localDigits: normalized.replace(/\D/g, '') };
 }
 
-function BuyerMobileInput({ value, residenceCountry, onChange }: {
+function BuyerMobileInput({ value, residenceCountry, docublockCountries, onChange }: {
   value: string;
   residenceCountry?: string;
+  docublockCountries: string[];
   onChange: (mobile: string) => void;
 }) {
   const [{ iso, localDigits }, setState] = useState(() => splitMobile(value));
@@ -465,6 +467,10 @@ function BuyerMobileInput({ value, residenceCountry, onChange }: {
     Boolean(localDigits) &&
     normCountry(selected.name) !== normCountry(currentRes) &&
     !(selected.iso === 'us' && normCountry(currentRes).includes('estados unidos'));
+  // País del celular que DocuBlock no tiene (p. ej. Bélgica): no se puede escoger como residencia.
+  const phoneCountryInDocuBlock =
+    docublockCountries.length === 0 ||
+    docublockCountries.some((name) => normCountry(name) === normCountry(selected.name));
 
   return (
     <div>
@@ -487,7 +493,9 @@ function BuyerMobileInput({ value, residenceCountry, onChange }: {
       />
       {countryMismatch && (
         <p className="mt-1 text-[11px] text-amber-300/90">
-          Para firma en DocuBlock, el prefijo sigue el país de residencia ({currentRes}). Si el comprador reside en {selected.name}, selecciónalo arriba también.
+          {phoneCountryInDocuBlock
+            ? <>Para firma en DocuBlock, el prefijo sigue el país de residencia ({currentRes}). Si el comprador reside en {selected.name}, selecciónalo arriba también.</>
+            : <>{selected.name} todavía no existe en DocuBlock, por eso no aparece en país de residencia. Hay que pedirle a DocuBlock que lo cree (con sus ciudades); mientras tanto la firma le llegaría a este celular con el prefijo de {currentRes}.</>}
         </p>
       )}
     </div>

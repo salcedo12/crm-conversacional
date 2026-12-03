@@ -7,15 +7,28 @@ import { parseCivilDate } from './civilDate';
  * género; persona jurídica no (el nombre va en `firstNames` y el NIT como identificación).
  */
 
+/** "  juan pablo  murillo " → "JUAN PABLO MURILLO". */
+export const upperName = (value: string) => value.replace(/\s+/g, ' ').trim().toLocaleUpperCase('es-CO');
+
 const civilDate = z.string().refine((value) => {
   try { parseCivilDate(value); return true; } catch { return false; }
 }, 'Fecha inválida');
 
-export const ClientInputSchema = z.object({
+/**
+ * httpsCallable convierte los `undefined` del cliente en `null`; los campos opcionales
+ * deben tratarlos como ausentes (si no, "expected string, received null").
+ */
+function dropNulls(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null));
+}
+
+export const ClientInputSchema = z.preprocess(dropNulls, z.object({
   personKind:           z.enum(['natural', 'juridica']),
-  firstNames:           z.string().trim().min(1).max(120),
-  lastNames:            z.string().trim().max(120).default(''),
-  businessName:         z.string().trim().max(150).optional(),
+  // Nombres siempre en MAYÚSCULA (así quedan en la ficha, los contratos, DocuBlock y Expedientes).
+  firstNames:           z.string().trim().min(1).max(120).transform(upperName),
+  lastNames:            z.string().trim().max(120).default('').transform(upperName),
+  businessName:         z.string().trim().max(150).transform(upperName).optional(),
   identificationRepLegal: z.string().trim().max(30).optional(),
   birthDate:            civilDate.optional(),
   maritalStatus:        z.enum(['soltero', 'casado', 'union_libre', 'divorciado', 'viudo', 'separado']).optional(),
@@ -41,7 +54,7 @@ export const ClientInputSchema = z.object({
   if (client.birthDate && client.expeditionDate < client.birthDate) {
     ctx.addIssue({ code: 'custom', path: ['expeditionDate'], message: 'La expedición no puede ser anterior al nacimiento' });
   }
-});
+}));
 
 export type ClientInput = z.infer<typeof ClientInputSchema>;
 

@@ -6,8 +6,6 @@ import { pauseAiForAdvisorMessage } from '../modules/ai/aiRollout';
 import { sendTextToLeadChannel, sendMediaToLeadChannel } from '../modules/messages/outboundText.service';
 import { leadsRepository }    from '../modules/leads/leads.repository';
 import { messagesRepository } from '../modules/messages/messages.repository';
-import { syncLeadToSmartHome } from '../modules/smarthome/smarthomeSync.service';
-import { isDirectAdvisorLead, countsAs317LineLead } from '../modules/leads/leadClassification';
 import { describeSendError }  from '../utils/sendError';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } from '../lib/authContext';
 import { advisorWhatsappBridgeClient } from '../integrations/advisorWhatsapp/advisorWhatsappBridge.client';
@@ -225,16 +223,10 @@ export const sendManualMessage = onCall(
       // 317. La línea del asesor solo es "casa" de los leads que ENTRARON por ella.
     };
 
-    const isDirectAdvisor = isDirectAdvisorLead(lead);
-
     if (isFirstAdvisorContact) {
       leadUpdate.advisorFirstContactAt = now;
       leadUpdate.advisorFirstContactBy = advisorId;
       leadUpdate.assignedTo = advisorId;
-      // Solo marcamos intento de sincronización en leads de la línea 317
-      if (!isDirectAdvisor && countsAs317LineLead(lead) && !lead.smartHomeCustomerId) {
-        leadUpdate.smartHomeSyncAttemptedAt = now;
-      }
     }
 
     await leadsRepository.update(companyId, leadId, leadUpdate);
@@ -243,37 +235,6 @@ export const sendManualMessage = onCall(
     await pauseAiForAdvisorMessage(companyId, lead, advisorId).catch((err) => {
       logger.warn('[ManualMessage] No se pudo pausar la IA', { leadId, err: String(err) });
     });
-
-    // Sincronizar con SmartHome ÚNICAMENTE si es el primer contacto de un lead de la LÍNEA 317.
-    // Los leads que entran al WhatsApp personal de los asesores NUNCA se sincronizan a SmartHome.
-    if (isFirstAdvisorContact && !lead.smartHomeCustomerId && !isDirectAdvisor && countsAs317LineLead(lead)) {
-      // La sincronización con SmartHome es "mejor esfuerzo": NUNCA debe demorar ni
-      // tumbar el envío del mensaje (que ya salió arriba). Aunque el cliente ya tiene
-      // timeout por llamada, le ponemos un presupuesto total: si se pasa, la función
-      // responde igual y la sincro se resuelve en segundo plano / queda para otra vez.
-      const SYNC_BUDGET_MS = 25_000;
-      const syncPromise = syncLeadToSmartHome({
-        ...lead,
-        id: leadId,
-        companyId,
-        assignedTo: advisorId,
-        advisorFirstContactAt: now,
-        advisorFirstContactBy: advisorId,
-        lastAdvisorMessageAt: now,
-        lastMessageText: previewText,
-        lastMessageAt: now,
-      }).catch((err) => {
-        logger.warn('[ManualMessage] SmartHome no sincronizado en primer contacto', {
-          leadId,
-          advisorId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-      await Promise.race([
-        syncPromise,
-        new Promise<void>((resolve) => setTimeout(resolve, SYNC_BUDGET_MS)),
-      ]);
-    }
 
     logger.info('[ManualMessage] Mensaje enviado', {
       leadId,

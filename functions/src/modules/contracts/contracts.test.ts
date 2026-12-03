@@ -49,7 +49,7 @@ test('buildContractData arma totales, letras y cuotas agrupadas', () => {
   expect(d['plan.saldo']).toBe('$ 142.709.715');                 // valor − separación − cesantías
   expect(d['plan.arras']).toBe('$ 46.112.915');                  // 30 %
   expect(d['plan.separacionLetras']).toBe('SEIS MILLONES DE PESOS');
-  expect(d['plan.numeroCuotas']).toBe('20');
+  expect(d['plan.numeroCuotas']).toBe('22');                     // 20 ordinarias + 2 extraordinarias
   expect(d['plan.tieneBono']).toBe(true);
   expect(d.gruposOrdinarias).toEqual([
     { n: '1', fechas: '27/12/2026', valorLetras: 'CINCO MILLONES SEISCIENTOS TREINTA Y CINCO MIL QUINIENTOS PESOS', valor: '$\u00a05.635.500' },

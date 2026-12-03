@@ -153,8 +153,6 @@ export function PhotoEvidenceScreen() {
         status: l.status,
         assignedTo: l.assignedTo ?? null,
         assignedAdvisorName: l.assignedAdvisorName || 'Asesor',
-        smartHomeCustomerId: l.smartHomeCustomerId ?? null,
-        smartHomeSyncError: null,
       });
       if (companyId) {
         listRecentPhotoEvidences(companyId, l.id, 20).then(setLeadEvidences).catch(() => {});
@@ -304,7 +302,7 @@ export function PhotoEvidenceScreen() {
           }
         );
 
-        setUploadStatusText(`Sincronizando con SmartHome (${i + 1}/${total})...`);
+        setUploadStatusText(`Guardando evidencia (${i + 1}/${total})...`);
         await submitPhotoEvidence({
           companyId,
           leadId: leadData.id,
@@ -322,7 +320,7 @@ export function PhotoEvidenceScreen() {
         '¡Éxito!',
         `${total} ${
           total === 1 ? 'evidencia registrada' : 'evidencias registradas'
-        } y enviadas a la bitácora de SmartHome con éxito.`
+        } y enviadas a la bitácora del cliente con éxito.`
       );
       setSelectedPhotos([]);
       setNotes('');
@@ -349,7 +347,7 @@ export function PhotoEvidenceScreen() {
     <View style={[styles.safe, { backgroundColor: palette.bgCanvas }]}>
       <ScreenHeader
         title="Evidencia Fotográfica"
-        subtitle="Registro de evidencias en bitácora SmartHome"
+        subtitle="Registro de evidencias en la bitácora del cliente"
         onBack={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Main'))}
       />
 
@@ -479,7 +477,7 @@ export function PhotoEvidenceScreen() {
                 <Text style={[styles.advisorLabel, { color: palette.textMuted }]}>
                   Asesor asignado:{' '}
                   <Text style={[styles.advisorValue, { color: palette.textPrimary }]}>
-                    {leadData.smartHomeAdvisor || leadData.assignedAdvisorName || 'Sin asignar'}
+                    {leadData.assignedAdvisorName || 'Sin asignar'}
                   </Text>
                 </Text>
               </View>
@@ -570,7 +568,7 @@ export function PhotoEvidenceScreen() {
               onChangeText={setNotes}
               multiline
               numberOfLines={3}
-              placeholder="Observación de la visita o gestión (se enviará a SmartHome)..."
+              placeholder="Observación de la visita o gestión (queda en la bitácora del cliente)..."
               placeholderTextColor={palette.textPlaceholder}
               style={[
                 styles.notesInput,
@@ -694,7 +692,7 @@ export function PhotoEvidenceScreen() {
               ) : (
                 <View style={styles.uploadingRow}>
                   <Ionicons name="cloud-upload-outline" size={18} color="#fff" />
-                  <Text style={styles.submitBtnText}>Guardar evidencia en SmartHome</Text>
+                  <Text style={styles.submitBtnText}>Guardar evidencia</Text>
                 </View>
               )}
             </Pressable>
@@ -726,18 +724,6 @@ export function PhotoEvidenceScreen() {
                       <Text style={[styles.historyAction, { color: palette.textPrimary }]}>
                         {item.actionLabel}
                       </Text>
-                      {item.smartHomeSynced ? (
-                        <View style={styles.syncedBadge}>
-                          <Ionicons
-                            name="checkmark-circle"
-                            size={12}
-                            color={palette.emeraldText}
-                          />
-                          <Text style={[styles.syncedText, { color: palette.emeraldText }]}>
-                            SmartHome
-                          </Text>
-                        </View>
-                      ) : null}
                     </View>
                     {item.notes ? (
                       <Text
@@ -1256,15 +1242,6 @@ const styles = StyleSheet.create({
   },
   historyAction: {
     fontSize: 12,
-    fontWeight: '700',
-  },
-  syncedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  syncedText: {
-    fontSize: 10,
     fontWeight: '700',
   },
   historyNotes: {

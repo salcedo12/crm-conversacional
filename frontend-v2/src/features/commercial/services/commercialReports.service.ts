@@ -1629,6 +1629,57 @@ export async function compileCommercialReportData(
       }
     });
 
+    // Negocios del CRM: venta = los compradores firmaron preventa y promesa (`buyersSignedAt`),
+    // sin esperar la firma de Meraki. No se cuentan si la venta ya vino de SmartHome.
+    const dealLeadIds = new Set<string>();
+    try {
+      const dealScope = options.scopeAssignedTo ? [where('advisorId', '==', options.scopeAssignedTo)] : [];
+      const dealsSnap = await getDocs(query(collection(db, 'companies', companyId, 'deals'), ...dealScope));
+      const alreadyCounted = new Set(monthSalesList.map((s) => normalizeStr(s.clientName)));
+      dealsSnap.docs.forEach((dSnap) => {
+        const deal = dSnap.data();
+        if (deal.status === 'anulado') return;
+        // Negocios cerrados antes de existir `buyersSignedAt`: fecha en que se firmó la promesa.
+        const promesaSignedAt = (Array.isArray(deal.documents) ? deal.documents : [])
+          .filter((d: any) => d?.kind === 'promesa' && !d?.superseded && d?.signatureStatus === 'firmado')
+          .map((d: any) => parseDateAny(d.signedAt))
+          .filter((d: Date | null): d is Date => !!d)
+          .sort((a: Date, b: Date) => a.getTime() - b.getTime())[0];
+        const soldAt = parseDateAny(deal.buyersSignedAt)
+          ?? (deal.status === 'promesa_firmada' ? (parseDateAny(deal.closedLeadAt) ?? promesaSignedAt ?? null) : null);
+        if (!soldAt) return;
+        if (deal.leadId) dealLeadIds.add(deal.leadId);
+        const names: string[] = Array.isArray(deal.buyerNames) ? deal.buyerNames : [];
+        if (names.some((n) => alreadyCounted.has(normalizeStr(n)))) return;
+        const resolvedAdv = resolveAdvisor(deal.advisorId);
+        const advId = resolvedAdv ? resolvedAdv.id : (deal.advisorId || 'unassigned');
+        const item: SaleReportItem = {
+          id: dSnap.id,
+          date: formatDateBogota(soldAt),
+          advisorName: resolvedAdv ? resolvedAdv.name : 'Asesor',
+          clientName: names.join(', ') || 'Cliente',
+          property: deal.lot ? `${deal.lot.sector} · Lote ${deal.lot.lotNumber}` : 'Lote / Inmueble',
+          amount: Number(deal.planTotals?.totalLand ?? ((deal.plan?.landValue ?? 0) - (deal.plan?.benefit ?? 0))) || 0,
+        };
+        if (soldAt >= startOfMonth && soldAt <= endOfMonth) {
+          salesMesByAdvisor.set(advId, (salesMesByAdvisor.get(advId) || 0) + 1);
+          monthSalesList.push(item);
+        }
+        if (soldAt >= startPeriod && soldAt <= endPeriod) {
+          salesSemanaByAdvisor.set(advId, (salesSemanaByAdvisor.get(advId) || 0) + 1);
+          salesList.push(item);
+          const dateK = `${soldAt.getFullYear()}-${String(soldAt.getMonth() + 1).padStart(2, '0')}-${String(soldAt.getDate()).padStart(2, '0')}`;
+          const dItem = dailyActivityMap.get(dateK);
+          if (dItem) {
+            dItem.ventasCount++;
+            dItem.sales.push(item);
+          }
+        }
+      });
+    } catch (dealErr) {
+      console.warn('[CommercialReports] No se pudieron leer los negocios:', dealErr);
+    }
+
     // También revisar leads con pipelineStage 'cerrado_ganado' en CRM
     try {
       const closedLeadsSnap = await getDocs(
@@ -1641,6 +1692,7 @@ export async function compileCommercialReportData(
         const lead = ld.data();
         const lNameNorm = normalizeStr(lead.name || '');
         if (lNameNorm.includes('walteros')) return;
+        if (dealLeadIds.has(ld.id)) return; // ya contada por su negocio
         const closedAt = parseDateAny(lead.closedAt || lead.updatedAt || lead.createdAt);
         if (!closedAt) return;
         const resolvedAdv = resolveAdvisor(lead.assignedTo);

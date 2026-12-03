@@ -15,8 +15,6 @@ import {
 import { sendTemplateToLead } from '../modules/messages/templateSender.service';
 import { pauseAiForAdvisorMessage } from '../modules/ai/aiRollout';
 import { Timestamp } from 'firebase-admin/firestore';
-import { syncLeadToSmartHome } from '../modules/smarthome/smarthomeSync.service';
-import { isDirectAdvisorLead, countsAs317LineLead } from '../modules/leads/leadClassification';
 import { requireAuth, requireRole, assertCompany, ADMIN_ROLES, WRITE_ROLES } from '../lib/authContext';
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -365,23 +363,6 @@ export const sendTemplateMessage = onCall(
       await pauseAiForAdvisorMessage(companyId, lead, ctx.uid).catch((err) => {
         logger.warn('[Templates] No se pudo pausar la IA tras la plantilla del asesor', { leadId, err: String(err) });
       });
-      // Primer contacto de un lead de la línea 317: se sincroniza con SmartHome (mejor esfuerzo).
-      if (isFirstAdvisorContact && !lead.smartHomeCustomerId && !isDirectAdvisorLead(lead) && countsAs317LineLead(lead)) {
-        await Promise.race([
-          syncLeadToSmartHome({
-            ...lead,
-            id: leadId,
-            companyId,
-            assignedTo: lead.assignedTo ?? ctx.uid,
-            advisorFirstContactAt: now,
-            advisorFirstContactBy: ctx.uid,
-            lastAdvisorMessageAt: now,
-          }).catch((err) => {
-            logger.warn('[Templates] SmartHome no sincronizado en primer contacto', { leadId, err: String(err) });
-          }),
-          new Promise<void>((resolve) => setTimeout(resolve, 25_000)),
-        ]);
-      }
       return { messageId };
     } catch (err) {
       throw new HttpsError('internal', err instanceof Error ? err.message : String(err));

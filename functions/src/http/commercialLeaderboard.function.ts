@@ -5,7 +5,6 @@ import { db } from '../lib/admin';
 import { requireAuth, requireRole, assertCompany, ADMIN_ROLES } from '../lib/authContext';
 import { appointmentsRepository } from '../modules/appointments/appointments.repository';
 import { isExcludedFromLeadAssignment } from '../modules/leads/leadAssignment.service';
-import { getSmartHomeSales } from '../integrations/smarthome/smarthome.client';
 import { logger } from '../utils/logger';
 
 export interface CommercialGoalConfig {
@@ -208,26 +207,6 @@ export const getCommercialLeaderboard = onCall(
     } catch (err) {
       logger.warn('[commercialLeaderboard] Error consultando closedLeads:', { error: String(err) });
     }
-
-    // 5b. Ventas desde SmartHome (si está configurado)
-    try {
-      const shSales: any = await getSmartHomeSales();
-      if (Array.isArray(shSales)) {
-        shSales.forEach((s: any) => {
-          if (!s?.closeDate || typeof s.closeDate !== 'string') return;
-          const sMonth = s.closeDate.slice(0, 7);
-          if (sMonth !== monthKey) return;
-          // Vincular asesor por nombre o ID si coincide
-          const advName = String(s.agentCierre || s.agentCr || '').trim().toLowerCase();
-          for (const [id, adv] of advisorsMap.entries()) {
-            if (adv.name.toLowerCase().includes(advName) || advName.includes(adv.name.toLowerCase())) {
-              ventasByAdvisor.set(id, (ventasByAdvisor.get(id) || 0) + 1);
-              break;
-            }
-          }
-        });
-      }
-    } catch { /* SmartHome opcional */ }
 
     // 6. Construir lista de items por asesor y calcular puntuación gamificada
     const items: AdvisorLeaderboardItem[] = [];

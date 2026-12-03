@@ -10,9 +10,7 @@ import { assertAppointmentAvailability } from './availability.service';
 import { buildEventTitle, buildEventDescription, retitleForModality } from './appointmentMessages';
 import { sendAdvisorPush } from '../messages/pushNotifications.service';
 import { getAiConfig } from '../ai/aiConfig.repository';
-import { postLeadSmartHomeBitacora } from '../smarthome/smarthomeEvents.service';
 import { notifyAdvisorAppointmentBooked } from './advisorNotifier.service';
-import { isTestLead } from '../ai/aiRollout';
 import type { Appointment, AppointmentModality } from './appointments.types';
 
 export interface BookInput {
@@ -109,29 +107,6 @@ export async function bookAppointment(input: BookInput): Promise<Appointment> {
   });
 
   await leadsRepository.update(companyId, leadId, { status: 'scheduled' });
-
-  const when = new Intl.DateTimeFormat('es-CO', {
-    timeZone: env.calendarTimeZone(),
-    dateStyle: 'full',
-    timeStyle: 'short',
-  }).format(startTime);
-  if (!isTestLead(lead)) try {
-    await postLeadSmartHomeBitacora(
-      { ...lead, assignedTo: advisorId, companyId, id: leadId },
-      [
-        `Registro automático enviado desde CRM Meraki: ${fromAi ? 'el asistente IA agendó una cita' : 'se agendó una cita desde el CRM'} para ${when}.`,
-        `Duración: ${durationMinutes} minutos.`,
-        `Modalidad: ${input.modality === 'videollamada' ? 'videollamada por Google Meet' : 'llamada telefónica'}.`,
-        googleMeetLink ? `Enlace Meet: ${googleMeetLink}` : '',
-      ].filter(Boolean).join('\n')
-    );
-  } catch (err) {
-    logger.warn('[Appointments] SmartHome bitacora no registrada', {
-      companyId,
-      leadId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
 
   // Avisar al asesor asignado por WhatsApp (best-effort, no bloquea la cita).
   await notifyAdvisorAppointmentBooked({

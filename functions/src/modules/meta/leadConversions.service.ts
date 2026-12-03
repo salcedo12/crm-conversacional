@@ -1,9 +1,7 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { db } from '../../lib/admin';
 import { logger } from '../../utils/logger';
-import { env } from '../../config/env';
 import { sendConversionEvent } from '../../integrations/meta/metaCapi.client';
-import { getSmartHomeSaleForProspect } from '../../integrations/smarthome/smarthome.client';
 import { getMetaCapiConfigForCompany, isMetaCapiConfigured } from '../companies/channelCredentials.repository';
 import type { Deal } from '../deals/deals.types';
 import type { Lead, LeadStatus } from '../leads/leads.types';
@@ -25,18 +23,10 @@ export type LeadConversionResult =
   | { status: 'skipped'; reason: 'not_configured' | 'no_event' | 'no_ctwa_clid' | 'already_sent' }
   | { status: 'failed'; eventName: string };
 
-/** "2026-10-19T12:27:00.337" de SmartHome viene sin zona: es hora de Bogotá. */
-function smartHomeDateToEpochS(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}-05:00`;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
-}
-
 /**
  * Valor de la venta: primero el corregido en `sales_reports` (por negocio o prospecto),
  * luego el plan del negocio firmado (`promesa_firmada` / `preventa_firmada`),
- * y finalmente el valor neto en SmartHome.
+ * y por último el valor guardado en el informe de venta histórico (por prospecto).
  */
 async function resolveSaleValue(
   companyId: string,
@@ -74,12 +64,7 @@ async function resolveSaleValue(
   const saved = await db.collection(`companies/${companyId}/sales_reports`).doc(prospectId).get().catch(() => null);
   const savedValue = Number(saved?.data()?.totalValue ?? 0);
 
-  // SmartHome a veces corta por tiempo: un reintento antes de enviar sin valor.
-  const projectHint = lead.smartHomeProjectCode || env.smartHomeProject();
-  const lookup = () => getSmartHomeSaleForProspect(prospectId, projectHint).catch(() => null);
-  const sale = (await lookup()) ?? (await lookup());
-  const value = savedValue > 0 ? savedValue : sale?.value;
-  return { value, eventTime: smartHomeDateToEpochS(sale?.closeDate ?? null) };
+  return savedValue > 0 ? { value: savedValue } : {};
 }
 
 /**
@@ -106,7 +91,7 @@ export async function sendLeadConversion(
 
   const { value, eventTime } = eventName === 'Purchase' ? await resolveSaleValue(companyId, leadId, lead) : {};
   if (eventName === 'Purchase' && !value) {
-    logger.warn('[CAPI] Venta sin valor en SmartHome; se envía Purchase sin valor', { companyId, leadId });
+    logger.warn('[CAPI] Venta sin valor; se envía Purchase sin valor', { companyId, leadId });
   }
 
   const ok = await sendConversionEvent({

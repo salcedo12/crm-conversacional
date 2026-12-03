@@ -23,36 +23,7 @@ export interface CrmDossier {
   flags:           string[];
 }
 
-/** Una entrada de la bitácora de SmartHome. */
-export interface SmartHomeEvent {
-  date:    string;
-  content: string;
-  action:  string;
-  system:  boolean;   // true = evento automático del sistema (no nota del asesor)
-  userId?: string;
-}
 
-/** Resumen del seguimiento del cliente en SmartHome (BI + bitácora real). */
-export interface SmartHomeDossier {
-  error:        boolean;   // true = no se pudo consultar SmartHome
-  found:        boolean;   // false = el cliente no existe en SmartHome
-  prospectId?:  string;
-  name?:        string;
-  advisor?:     string;
-  seller?:      string;
-  stage?:       string;
-  saleCycle?:   string;
-  followUps:    number;
-  score?:       number;
-  probability?: number;
-  source?:      string;
-  createdDate?: string;
-  closeDate?:   string;
-  actions:      { label: string; count: number }[];
-  channels:     { label: string; count: number }[];
-  events:       SmartHomeEvent[];
-  advisorNotes: number;
-}
 
 /** Análisis IA sin los metadatos que solo existen cuando se persiste. */
 export type DossierAi = Omit<LeadAnalysis, 'messageCount' | 'model' | 'analyzedBy' | 'analyzedAt'>;
@@ -60,7 +31,6 @@ export type DossierAi = Omit<LeadAnalysis, 'messageCount' | 'model' | 'analyzedB
 export interface LeadDossier {
   generatedAt: number;
   crm:         CrmDossier;
-  smartHome:   SmartHomeDossier;
   ai:          DossierAi | null;
 }
 
@@ -70,8 +40,8 @@ const _generate = httpsCallable<
 >(functions, 'generateLeadDossier');
 
 /**
- * Genera bajo demanda la radiografía CRM + SmartHome de un lead. NO se guarda en
- * base: cada clic consume lecturas del lead + API SmartHome (+ IA si withAi).
+ * Genera bajo demanda la radiografía CRM de un lead. NO se guarda en
+ * base: cada clic consume lecturas del lead (+ IA si withAi).
  */
 export async function generateLeadDossier(companyId: string, leadId: string, withAi = false): Promise<LeadDossier> {
   const r = await _generate({ companyId, leadId, withAi });

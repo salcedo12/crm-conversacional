@@ -982,7 +982,7 @@ function EmpresasSection() {
             </View>
             {c.smartHomeEnabled && (
               <View style={[styles.badge, { backgroundColor: palette.skyBg }]}>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: palette.skyText }}>SmartHome</Text>
+                <Text style={{ fontSize: 10, fontWeight: '700', color: palette.skyText }}>Historial SmartHome</Text>
               </View>
             )}
           </View>

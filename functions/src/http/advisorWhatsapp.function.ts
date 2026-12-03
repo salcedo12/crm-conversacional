@@ -11,6 +11,7 @@ import { advisorWhatsappBridgeClient, type AdvisorWhatsappBridgeStatus } from '.
 import { leadsRepository } from '../modules/leads/leads.repository';
 import type { Lead } from '../modules/leads/leads.types';
 import { ADVISOR_WHATSAPP_SOURCE } from '../modules/leads/leadClassification';
+import { resolveLeadEntryFuente } from '../modules/leads/leadSourceLabel';
 import { messagesRepository } from '../modules/messages/messages.repository';
 import { sendAdvisorPush } from '../modules/messages/pushNotifications.service';
 import { assertCompany, requireAuth, requireRole, ADMIN_ROLES, type AuthContext } from '../lib/authContext';
@@ -585,6 +586,8 @@ export const advisorWhatsappWebhook = onRequest(
         // Fuente propia: entró DIRECTO al WhatsApp del asesor, no por el 317.
         // Se excluye de estadísticas, SmartHome y reparto/reasignación (ver leadClassification).
         source: ADVISOR_WHATSAPP_SOURCE,
+        fuenteUbicacion: 'WhatsApp Asesor Directo',
+        fuenteUbicacionInicial: 'WhatsApp Asesor Directo',
         inbox: 'advisor_direct',
         channel: 'whatsapp',
         inboxProvider: 'ycloud',
@@ -611,6 +614,10 @@ export const advisorWhatsappWebhook = onRequest(
         lead.source === 'manual'
       );
       if (neverEnteredCentral317) {
+        if (!lead.fuenteUbicacionInicial) {
+          const entryFuente = resolveLeadEntryFuente(lead);
+          if (entryFuente) existingUpdates.fuenteUbicacionInicial = entryFuente;
+        }
         existingUpdates.inbox = 'advisor_direct';
         existingUpdates.source = ADVISOR_WHATSAPP_SOURCE;
         existingUpdates['metadata.advisorWhatsappMirror'] = 'true';

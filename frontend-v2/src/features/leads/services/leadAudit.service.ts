@@ -75,10 +75,14 @@ export async function recordLeadAudit({
   // 1. Obtener bitácoras existentes del lead para prepender
   const leadRef = doc(db, 'companies', companyId, 'leads', leadId);
   let existingBitacoras: any[] = [];
+  let hasInitialFuente = false;
   try {
     const snap = await getDoc(leadRef);
     if (snap.exists()) {
       const data = snap.data();
+      hasInitialFuente = Boolean(
+        String(data.fuenteUbicacionInicial ?? data.metadata?.fuenteUbicacionInicial ?? '').trim()
+      );
       const raw = [
         ...(Array.isArray(data.bitacoras) ? data.bitacoras : []),
         ...(Array.isArray(data.metadata?.smarthomeBitacoras) ? data.metadata.smarthomeBitacoras : []),
@@ -99,6 +103,7 @@ export async function recordLeadAudit({
   }
 
   const updatedBitacoras = [bitacoraEntry, ...existingBitacoras];
+  const preserveInitial = !isAdvisor && !hasInitialFuente && prevClean !== 'Sin especificar';
 
   // 2. Guardar en el documento del lead (para ficha y resumen en tiempo real).
   // No se marca hasFicha ni lastFollowUp*: una auditoría del administrador no es un
@@ -106,6 +111,12 @@ export async function recordLeadAudit({
   await updateDoc(leadRef, {
     'metadata.smarthomeBitacoras': updatedBitacoras,
     bitacoras: updatedBitacoras,
+    ...(preserveInitial
+      ? {
+          fuenteUbicacionInicial: prevClean,
+          'metadata.fuenteUbicacionInicial': prevClean,
+        }
+      : {}),
     updatedAt: serverTimestamp(),
   });
 

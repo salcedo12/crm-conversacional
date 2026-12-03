@@ -4,10 +4,8 @@ import { db } from '../lib/admin';
 import { logger } from '../utils/logger';
 import { leadsRepository } from '../modules/leads/leads.repository';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } from '../lib/authContext';
-import { getSmartHomeProspectSummary, type SmartHomeProspectSummary } from '../integrations/smarthome/smarthome.client';
 import { analyzeLeadConversation } from '../modules/ai/leadAnalysis.service';
 import type { Lead, LeadStats } from '../modules/leads/leads.types';
-import type { LeadAnalysisAi } from '../modules/ai/leadAnalysis.types';
 
 const STALE_MS = 3 * 86_400_000;
 const NIGHT_END_HOUR = 6;
@@ -89,11 +87,11 @@ function buildCrmDossier(lead: Lead, advisorName: string): CrmDossier {
 
 /**
  * Genera, BAJO DEMANDA y SIN PERSISTIR, una radiografía completa de un cliente
- * cruzando lo que sabemos en el CRM con su seguimiento en SmartHome (bitácora BI).
+ * con lo que sabemos en el CRM.
  * Opcionalmente añade un resumen con IA de la conversación.
  *
  * Diseño de costo: no hay job diario ni escritura en Firestore. Solo consume
- * cuando alguien pulsa "Generar" (lecturas del lead + API SmartHome + IA opcional).
+ * cuando alguien pulsa "Generar" (lecturas del lead + IA opcional).
  */
 export const generateLeadDossier = onCall(
   { region: 'us-central1', timeoutSeconds: 120, memory: '512MiB' },
@@ -122,33 +120,21 @@ export const generateLeadDossier = onCall(
       advisorName = u?.displayName || u?.email || lead.assignedTo;
     }
 
-    // SmartHome + IA en paralelo (ambos son best-effort: si fallan, el dossier sale igual).
-    const [smartHome, ai] = await Promise.all([
-      lead.phone
-        ? getSmartHomeProspectSummary(lead.phone).catch((err) => {
-            logger.warn('[leadDossier] SmartHome falló', { leadId, error: err instanceof Error ? err.message : String(err) });
-            return null;
-          })
-        : Promise.resolve<SmartHomeProspectSummary | null>({ found: false, followUps: 0, actions: [], channels: [], events: [], advisorNotes: 0 }),
-      withAi
-        ? analyzeLeadConversation(lead).then((r) => r.analysis).catch((err) => {
-            logger.warn('[leadDossier] IA falló', { leadId, error: err instanceof Error ? err.message : String(err) });
-            return null;
-          })
-        : Promise.resolve<LeadAnalysisAi | null>(null),
-    ]);
+    // IA opcional (best-effort: si falla, el dossier sale igual).
+    const ai = withAi
+      ? await analyzeLeadConversation(lead).then((r) => r.analysis).catch((err) => {
+          logger.warn('[leadDossier] IA falló', { leadId, error: err instanceof Error ? err.message : String(err) });
+          return null;
+        })
+      : null;
 
     logger.info('[leadDossier] Radiografía generada (no persistida)', {
-      leadId, by: ctx.uid, smartHomeFound: smartHome?.found ?? null, withAi,
+      leadId, by: ctx.uid, withAi,
     });
 
     return {
       generatedAt: Date.now(),
       crm: buildCrmDossier(lead, advisorName),
-      smartHome: {
-        error: smartHome === null,            // true = no se pudo consultar SmartHome
-        ...(smartHome ?? { found: false, followUps: 0, actions: [], channels: [], events: [], advisorNotes: 0 }),
-      },
       ai,   // null si no se pidió o si falló
     };
   }

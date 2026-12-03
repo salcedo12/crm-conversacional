@@ -8,7 +8,7 @@ import { canEditDealConditions, draftStatusFor, EDITABLE_STATUSES, isAdmin, load
 import { inventoryDb } from '../modules/inventory/inventory.client';
 import { availableLotsFromSummary, INVENTORY_PROJECT_NAMES, normalizeStatus, type SummaryEntry } from '../modules/inventory/inventory.logic';
 import { getLotStatus, releaseLot, reserveLot } from '../modules/inventory/lotReservation.service';
-import { dealActivityDoc, dealActivityRef, syncDealActivityToLeadAndSmartHome } from '../modules/deals/dealAudit';
+import { dealActivityDoc, dealActivityRef, syncDealActivityToLead } from '../modules/deals/dealAudit';
 import { lotLabel, supersedeForLotChange } from '../modules/deals/dealDocumentLot';
 import { isPendingSignature } from '../modules/deals/dealSignature.logic';
 
@@ -145,7 +145,7 @@ export const reserveDealLot = onCall({ region: 'us-central1', timeoutSeconds: 60
       createdAt: now,
     }));
     await batch.commit();
-    await syncDealActivityToLeadAndSmartHome({
+    await syncDealActivityToLead({
       companyId: data.companyId,
       leadId: deal.leadId,
       dealId: deal.id,
@@ -231,7 +231,7 @@ export const releaseDealLot = onCall({ region: 'us-central1', timeoutSeconds: 60
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,

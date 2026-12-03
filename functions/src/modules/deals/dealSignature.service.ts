@@ -20,7 +20,7 @@ import {
   placeKey,
   matchCity,
   countryCode,
-  localCellphone,
+  signerCellphone,
   suggestCities,
   missingSignerData,
   userEndorsement,
@@ -38,7 +38,7 @@ import { clientsCol, dealsCol, userDisplayName } from './dealAccess';
 import { leadRef, writeDealActivity } from './dealAudit';
 import { createHash, randomUUID } from 'crypto';
 import { isCurrentDocument, latestCurrentDocument, lotLabel, lotSnapshot } from './dealDocumentLot';
-import { formatSignatureStopActivity, signatureDealStatus, isPendingSignature, signatureDocOf } from './dealSignature.logic';
+import { buyersSignedBothContracts, formatSignatureStopActivity, signatureDealStatus, isPendingSignature, signatureDocOf } from './dealSignature.logic';
 import type { ClientProfile, Deal, DealDocument, DealDocumentKind, DealSignature, DealSignatureSigner, ExtraSignatureDocument } from './deals.types';
 
 /**
@@ -195,7 +195,7 @@ async function buildSignersCore<T extends { source: 'buyer' | 'docublock_user'; 
     // DocuBlock pide el país como abreviatura ("CO"), no el nombre.
     endorsement.country = countryCode(endorsement.country, places.countries);
     const rawMobile = choice.source === 'buyer' ? (buyers.get(choice.refId)?.mobile ?? '') : (users.get(choice.refId)?.phone ?? '');
-    endorsement.cellphone = localCellphone(rawMobile, endorsement.country);
+    endorsement.cellphone = signerCellphone(rawMobile, endorsement.country);
     const missing = missingSignerData(endorsement);
     if (missing.length) problems.push(`${name}: falta ${missing.join(', ')}`);
     endorsements.push(endorsement);
@@ -470,13 +470,30 @@ async function saveSignatureState(
   const pending = pendingDocs || pendingExtras;
   const now = Timestamp.now();
   deal.status = status;
+  // Venta para el informe comercial: compradores firmaron preventa y promesa (una sola vez).
+  const newSale = !deal.buyersSignedAt && buyersSignedBothContracts(deal);
+  if (newSale) deal.buyersSignedAt = now;
   await ref.update({
     documents: deal.documents ?? [],
     ...(deal.extraSignatures ? { extraSignatures: deal.extraSignatures } : {}),
     status,
     signaturePending: pending,
+    ...(newSale ? { buyersSignedAt: now } : {}),
     updatedAt: now,
   });
+  if (newSale && deal.leadId) {
+    await writeDealActivity({
+      companyId: deal.companyId,
+      leadId: deal.leadId,
+      dealId: deal.id,
+      actorId: 'docublock',
+      actorName: 'DocuBlock',
+      event: 'signature_update',
+      title: 'Venta registrada',
+      lines: ['Los compradores firmaron la preventa y la promesa · cuenta como venta en el informe comercial'],
+      createdAt: now,
+    }).catch((err) => logger.warn('[DealSignature] No se pudo registrar la venta en la bitácora', { dealId: deal.id, error: String(err) }));
+  }
 
   // Fase 6: al firmarse la promesa, el lote sigue en TRAMITE (auditoría interna) y el lead pasa a Vendido (closed → CAPI Purchase).
   if (prevStatus !== 'promesa_firmada' && status === 'promesa_firmada' && deal.leadId) {
@@ -696,7 +713,8 @@ export async function refreshSignatures(
     const path = `companies/${companyId}/deals/${deal.id}/extra-signatures/${extra.id}-firmado.pdf`;
     if (await syncDocuBlockItem(extra, { dealId: deal.id, label: extra.name, signedPdfPath: path, forceSignedResync: opts.forceSignedResync }, updates)) changed = true;
   }
-  if (changed) await saveSignatureState(ref, deal);
+  // También sin cambios: negocios cuyos compradores ya firmaron antes de existir `buyersSignedAt`.
+  if (changed || (!deal.buyersSignedAt && buyersSignedBothContracts(deal))) await saveSignatureState(ref, deal);
   if (updates.length) {
     await writeDealActivity({
       companyId, leadId: deal.leadId, dealId: deal.id, actorId: 'docublock', actorName: 'DocuBlock',

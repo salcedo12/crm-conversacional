@@ -68,7 +68,7 @@ function formatMonthLabel(key: string): string {
   return name ? `${name} ${year}` : key;
 }
 
-export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, companyId, isAdmin, lastSyncAt, syncing, onSync, onChanged }: {
+export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, companyId, isAdmin, lastSyncAt, onChanged }: {
   sales: SmartHomeSale[];
   /** Lotes que la disponibilidad da por vendidos y SmartHome no. */
   inventoryOnly: InventoryOnlySale[];
@@ -76,8 +76,6 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   companyId: string;
   isAdmin: boolean;
   lastSyncAt: number | null;
-  syncing: boolean;
-  onSync: () => void;
   onChanged: (sale: SmartHomeSale) => void;
 }) {
   const [search, setSearch] = useState('');
@@ -154,7 +152,7 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Stat icon={MapPin} label="Lotes vendidos" value={String(counted.length)} />
         <Stat icon={Paperclip} label="Archivos en el CRM" value={`${copiedFiles} / ${allFiles.length}`} />
-        <div className="col-span-2 lg:col-span-1"><Stat icon={RefreshCw} label="Actualizado" value={syncLabel(lastSyncAt)} small /></div>
+        <div className="col-span-2 lg:col-span-1"><Stat icon={RefreshCw} label="Última copia" value={syncLabel(lastSyncAt)} small /></div>
       </section>
 
       {inventoryCheckedAt && discrepancies > 0 && (
@@ -245,17 +243,11 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
             Ver pruebas ({ignoredCount})
           </label>
         )}
-        {isAdmin && (
-          <button onClick={onSync} disabled={syncing} className="inline-flex h-9 items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50">
-            <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} /> {syncing ? 'Trayendo…' : 'Traer de SmartHome'}
-          </button>
-        )}
-        {syncing && <p className="w-full text-[11px] text-zinc-500">Trae los 3 proyectos de SmartHome y copia archivos; puede tardar varios minutos. No cierres esta pantalla.</p>}
       </section>
 
       {!filtered.length ? (
         <div className="rounded-xl border border-dashed border-zinc-800 py-16 text-center text-sm text-zinc-500">
-          {sales.length ? 'No hay ventas con estos filtros.' : 'Aún no hay ventas sincronizadas de SmartHome para este proyecto.'}
+          {sales.length ? 'No hay ventas con estos filtros.' : 'No hay ventas históricas de SmartHome para este proyecto.'}
         </div>
       ) : (
         <section className="grid gap-3 xl:grid-cols-2">

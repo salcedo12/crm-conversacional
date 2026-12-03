@@ -35,8 +35,6 @@ import {
   Clock,
   PieChart,
 } from 'lucide-react';
-import { httpsCallable } from 'firebase/functions';
-import { functions } from '@/config/firebase';
 import { Spinner } from '@/shared/components/Spinner';
 import { CommercialAssistantDrawer } from './CommercialAssistantDrawer';
 import { AdvisorLeadsDrilldownModal } from './AdvisorLeadsDrilldownModal';
@@ -575,8 +573,6 @@ export function CommercialReportView({
   const [editingPointIdx, setEditingPointIdx] = useState<number | null>(null);
   const [editingText, setEditingText] = useState<string>('');
   const [copiedToast, setCopiedToast] = useState(false);
-  const [syncingSmartHome, setSyncingSmartHome] = useState(false);
-  const [syncResultToast, setSyncResultToast] = useState<string | null>(null);
   const [salesTableTab, setSalesTableTab] = useState<"week" | "month">("week");
 
   // Formato legible del período
@@ -729,30 +725,6 @@ export function CommercialReportView({
     }
   };
 
-
-  const handleSyncSmartHome = async () => {
-    if (!companyId || syncingSmartHome) return;
-    setSyncingSmartHome(true);
-    setSyncResultToast(null);
-    try {
-      const fn = httpsCallable<
-        { companyId: string; daysBack?: number },
-        { ok: boolean; message: string; updatedLeads: number; createdLeads: number; bitacorasSynced: number; notesCreated: number; salesCount: number }
-      >(functions, 'syncSmartHomeRecentActivity');
-      const res = await fn({ companyId, daysBack: 7 });
-      const msg = res.data.message || 'Sincronización completada con éxito.';
-      setSyncResultToast(msg);
-      setTimeout(() => setSyncResultToast(null), 9000);
-      await loadReport(false);
-    } catch (err: any) {
-      console.error('[CommercialReportView] Error sincronizando SmartHome:', err);
-      const detail = err?.details || err?.message || 'Error de conexión con SmartHome';
-      setSyncResultToast(`Error: ${detail}`);
-      setTimeout(() => setSyncResultToast(null), 9000);
-    } finally {
-      setSyncingSmartHome(false);
-    }
-  };
 
   const handlePrint = () => {
     // El documento oficial solo existe en su pestaña: si estamos en otra, se abre y luego se imprime.
@@ -979,17 +951,6 @@ export function CommercialReportView({
 
             <button
               type="button"
-              onClick={handleSyncSmartHome}
-              disabled={syncingSmartHome}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sky-300 border border-sky-500/30 text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50"
-              title="Descarga bitácoras, seguimientos y ventas recientes directamente desde SmartHome al CRM"
-            >
-              <RefreshCw size={14} className={syncingSmartHome ? 'animate-spin text-sky-400' : 'text-sky-400'} />
-              <span>{syncingSmartHome ? 'Sincronizando...' : 'Sincronizar SmartHome'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={handleRunAiAnalysis}
               disabled={analyzingAi}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50"
@@ -1135,32 +1096,6 @@ export function CommercialReportView({
         </div>
 
 
-      {/* Notificación de resultado de sincronización SmartHome */}
-      {syncResultToast && (
-        <div
-          className={`no-print rounded-2xl p-4 text-xs flex items-center justify-between shadow-xl animate-fade-in ${
-            syncResultToast.startsWith('Error')
-              ? 'bg-rose-950/90 border border-rose-500/50 text-rose-200'
-              : 'bg-emerald-950/90 border border-emerald-500/50 text-emerald-200'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {syncResultToast.startsWith('Error') ? (
-              <AlertCircle size={18} className="text-rose-400 shrink-0" />
-            ) : (
-              <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
-            )}
-            <span className="font-semibold">{syncResultToast}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSyncResultToast(null)}
-            className="text-zinc-400 hover:text-white px-2 py-0.5 rounded cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-      )}
 
         {/* ── CALENDARIO INTERACTIVO VISUAL (DÍA A DÍA) ── */}
         <div className="pt-3 border-t border-zinc-800/80">

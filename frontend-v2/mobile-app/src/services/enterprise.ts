@@ -1603,14 +1603,6 @@ export async function importLeadsChunk(
   return r.data;
 }
 
-export async function syncSmartHomeLeadBitacora(companyId: string, leadId: string) {
-  const r = await call<{ companyId: string; leadId: string }, any>('syncSmartHomeLeadBitacora')({
-    companyId,
-    leadId,
-  });
-  return r.data;
-}
-
 export async function recordLeadAudit(
   companyId: string,
   leadId: string,
@@ -1812,34 +1804,6 @@ export async function getMarketingMetrics(companyId: string, range: MarketingRan
 export async function getAdvisorReports(companyId: string, rangeDays = 30, refresh = false): Promise<any> {
   const r = await call<any, any>('getAdvisorReports')({ companyId, rangeDays, refresh });
   return r.data;
-}
-
-export async function getWeeklyFollowUpReport(
-  companyId: string,
-  weekOffset = 0,
-  refresh = false,
-  search = ''
-): Promise<any> {
-  const r = await call<any, any>('getWeeklyFollowUpReport')({ companyId, weekOffset, refresh, search });
-  return r.data;
-}
-
-export async function getSalesCommissionReport(
-  companyId: string,
-  monthKey = 'all',
-  refresh = false
-): Promise<any> {
-  const r = await call<any, any>('getSalesCommissionReport')({ companyId, monthKey, refresh });
-  const raw = r.data || {};
-  const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw.sales) ? raw.sales : [];
-  return {
-    monthKey: raw.monthKey || monthKey,
-    totalSales: typeof raw.totalSales === 'number' ? raw.totalSales : items.length,
-    totalVolume: raw.totalVolume || 0,
-    totalCommissions: raw.totalCommissions || 0,
-    generatedAt: raw.generatedAt || Date.now(),
-    items,
-  };
 }
 
 export async function saveSalesReportDocument(payload: Record<string, any>): Promise<any> {

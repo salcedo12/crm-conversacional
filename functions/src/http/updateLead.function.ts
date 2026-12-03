@@ -4,6 +4,7 @@ import { z }                  from 'zod';
 import { db }                 from '../lib/admin';
 import { logger }             from '../utils/logger';
 import { leadsRepository }    from '../modules/leads/leads.repository';
+import { resolveLeadEntryFuente } from '../modules/leads/leadSourceLabel';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } from '../lib/authContext';
 import { sendLeadReassignedPush } from '../modules/messages/pushNotifications.service';
 import { userDisplayName }    from '../modules/deals/dealAccess';
@@ -88,7 +89,20 @@ export const updateLead = onCall(
         ...incomingMeta,
       };
     }
-    if (fields.fuenteUbicacion !== undefined) update.fuenteUbicacion = fields.fuenteUbicacion ?? null;
+    if (fields.fuenteUbicacion !== undefined) {
+      if (!lead.fuenteUbicacionInicial) {
+        const entryFuente = resolveLeadEntryFuente(lead);
+        if (entryFuente) {
+          update.fuenteUbicacionInicial = entryFuente;
+          if (update.metadata && typeof update.metadata === 'object') {
+            (update.metadata as Record<string, unknown>).fuenteUbicacionInicial = entryFuente;
+          } else {
+            update['metadata.fuenteUbicacionInicial'] = entryFuente;
+          }
+        }
+      }
+      update.fuenteUbicacion = fields.fuenteUbicacion ?? null;
+    }
     if (fields.projectInterest !== undefined) update.projectInterest = fields.projectInterest;
     if (fields.phone !== undefined) {
       const isLeadAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role);
@@ -201,17 +215,6 @@ export const updateLead = onCall(
           createdAt: nowTs,
         });
       }).catch((err) => logger.warn('[UpdateLead] No se pudo escribir nota de bitácora', { leadId, err }));
-
-      // La bitácora a SmartHome va en segundo plano (trigger onSmartHomeBitacoraOutbox):
-      // ubicar el prospecto puede tardar 30+ s y dejaba al asesor con un 504
-      // aunque el lead ya estaba guardado.
-      await dealLeadRef(companyId, leadId).collection('smarthomeOutbox').add({
-        content:   `[CRM · Ficha actualizada] ${description}`,
-        source:    'updateLead',
-        status:    'pending',
-        createdBy: ctx.uid,
-        createdAt: nowTs,
-      }).catch((err) => logger.warn('[UpdateLead] No se pudo encolar bitácora para SmartHome', { leadId, err }));
     } else {
       await leadsRepository.update(companyId, leadId, update);
     }

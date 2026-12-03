@@ -66,6 +66,8 @@ export interface Lead {
   source:           LeadSource;
   /** Fuente de ubicación o captación comercial (ej. 'Trabajo de campo', 'PAUTA WHATSAPP 317', 'Referidos', etc.) */
   fuenteUbicacion?: string;
+  /** Fuente de ubicación original con la que entró el dato al CRM (inmutable ante cambios posteriores). */
+  fuenteUbicacionInicial?: string;
   inbox?:           'central_317' | 'advisor_direct' | 'web_form';
   isArchived?:      boolean;
   reactivationCount?: number;

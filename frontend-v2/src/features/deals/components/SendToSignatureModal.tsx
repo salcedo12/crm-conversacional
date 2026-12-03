@@ -10,7 +10,7 @@ import {
   type SignatureOptions,
 } from '../services/deals.service';
 import { DealField, DealSheet, dealInputCls } from './DealSheet';
-import { AVALADOR, defaultDirectory, defaultTemplate, defaultTypeSigns } from './signatureDefaults';
+import { AVALADOR, defaultCompanySigner, defaultDirectory, defaultResponsibleId, defaultTemplate, defaultTypeSigns } from './signatureDefaults';
 import { isCurrentDocument, latestCurrentDocument } from '../utils/documentLot';
 import { missingSupportsSummary } from '../pages/DealsPage';
 
@@ -32,6 +32,8 @@ interface Row {
   typeSigns: Partial<Record<DealDocumentKind, string>>;
   extraTypeSign?: string;
   disabledReason?: string;
+  /** Tipo fijo sugerido (Leidy → Avalador): no entra al reparto automático de tipos. */
+  presetType?: string;
 }
 
 export function SendToSignatureModal({ companyId, deal, initialMode = 'contracts', onClose, onSent }: {
@@ -92,8 +94,17 @@ export function SendToSignatureModal({ companyId, deal, initialMode = 'contracts
         setRows([
           ...buyers.map((p, i) => ({ source: 'buyer' as const, refId: p.id, name: `${p.firstNames} ${p.lastNames}`.trim(), role: i === 0 ? 'Comprador titular' : `Comprador ${i + 1}`, checked: true, iteration: 1, typeSigns: {} })),
           // Firmantes de la empresa: solo los de la lista (como en SmartHome), con su rol.
-          ...opts.users.filter((u) => u.signer).map((u) => ({ source: 'docublock_user' as const, refId: u.id, name: u.name, role: u.role, checked: false, iteration: 2, typeSigns: {}, disabledReason: u.complete ? undefined : 'Le faltan datos en DocuBlock (cédula, correo o celular)' })),
+          // Jhon Esper (secuencia 2) y Leidy como Avalador (secuencia 3) quedan marcados de una vez.
+          ...opts.users.filter((u) => u.signer).map((u) => {
+            const preset = u.complete ? defaultCompanySigner(u.name) : undefined;
+            return {
+              source: 'docublock_user' as const, refId: u.id, name: u.name, role: u.role,
+              checked: !!preset, iteration: preset?.iteration ?? 2, typeSigns: {}, presetType: preset?.typeSign,
+              disabledReason: u.complete ? undefined : 'Le faltan datos en DocuBlock (cédula, correo o celular)',
+            };
+          }),
         ]);
+        setResponsibleId((current) => current || defaultResponsibleId(opts.users));
       })
       .catch((err) => !cancelled && setError(err instanceof Error ? err.message : 'No se pudieron cargar las opciones de DocuBlock.'));
     return () => { cancelled = true; };
@@ -113,18 +124,20 @@ export function SendToSignatureModal({ companyId, deal, initialMode = 'contracts
       const types = signerTypesOf(kind);
       if (!types.length) continue;
       const buyers = next.filter((r) => r.checked && r.source === 'buyer');
-      const meraki = next.filter((r) => r.checked && r.source === 'docublock_user');
+      const meraki = next.filter((r) => r.checked && r.source === 'docublock_user' && !r.presetType);
       const d = defaultTypeSigns(types, buyers.length, meraki.length);
       buyers.forEach((r, i) => { r.typeSigns[kind] = d.buyers[i] ?? ''; });
       meraki.forEach((r, i) => { r.typeSigns[kind] = d.meraki[i] ?? AVALADOR; });
+      next.filter((r) => r.checked && r.presetType).forEach((r) => { r.typeSigns[kind] = r.presetType; });
     }
     const extraTypes = signerTypesOf('extra');
     if (extraTypes.length) {
       const buyers = next.filter((r) => r.checked && r.source === 'buyer');
-      const meraki = next.filter((r) => r.checked && r.source === 'docublock_user');
+      const meraki = next.filter((r) => r.checked && r.source === 'docublock_user' && !r.presetType);
       const d = defaultTypeSigns(extraTypes, buyers.length, meraki.length);
       buyers.forEach((r, i) => { r.extraTypeSign = d.buyers[i] ?? ''; });
       meraki.forEach((r, i) => { r.extraTypeSign = d.meraki[i] ?? AVALADOR; });
+      next.filter((r) => r.checked && r.presetType).forEach((r) => { r.extraTypeSign = r.presetType; });
     }
     return next;
   };

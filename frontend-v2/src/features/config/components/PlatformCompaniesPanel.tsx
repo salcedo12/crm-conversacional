@@ -165,7 +165,7 @@ export function PlatformCompaniesPanel() {
                       </span>
                       {company.smartHomeEnabled && (
                         <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                          SmartHome
+                          Historial SmartHome
                         </span>
                       )}
                       <span className={`h-2 w-2 rounded-full ${company.active ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
@@ -226,7 +226,7 @@ export function PlatformCompaniesPanel() {
                   checked={companyDraft.smartHomeEnabled}
                   onChange={(event) => setCompanyDraft((draft) => ({ ...draft, smartHomeEnabled: event.target.checked }))}
                 />
-                Sincronizar primer contacto con SmartHome
+                Mostrar historial SmartHome (solo consulta)
               </label>
               <Button type="submit" loading={savingCompany} disabled={!companyDraft.companyId || !companyDraft.name}>
                 Guardar empresa

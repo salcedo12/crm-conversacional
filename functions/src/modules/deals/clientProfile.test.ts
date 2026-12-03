@@ -23,6 +23,12 @@ test('ficha completa de persona natural es válida y normaliza el correo', () =>
   expect(parsed.email).toBe('carlos@example.com');
 });
 
+test('campos opcionales en null (así los manda httpsCallable) se tratan como ausentes', () => {
+  const parsed = ClientInputSchema.parse({ ...comprador, businessName: null, identificationRepLegal: null, residenceCountry: null });
+  expect(parsed.businessName).toBeUndefined();
+  expect('identificationRepLegal' in parsed).toBe(false);
+});
+
 test('persona natural exige nacimiento, estado civil, género y apellidos', () => {
   const { birthDate: _b, maritalStatus: _m, gender: _g, ...rest } = comprador;
   const result = ClientInputSchema.safeParse({ ...rest, lastNames: '' });
@@ -57,4 +63,14 @@ test('el id de la ficha ignora puntos y espacios del documento', () => {
   expect(normalizeIdentification('1.000.000.001')).toBe('1000000001');
   expect(clientDocId('CC', '1.000.000.001')).toBe('CC-1000000001');
   expect(clientDocId('NIT', '900 123 456-7')).toBe('NIT-900123456-7');
+});
+
+test('guarda nombres y apellidos en MAYÚSCULA', () => {
+  const result = ClientInputSchema.safeParse({ ...comprador, firstNames: '  juan pablo ', lastNames: 'murillo  lizcano', businessName: 'inversiones abc' });
+  expect(result.success).toBe(true);
+  if (result.success) {
+    expect(result.data.firstNames).toBe('JUAN PABLO');
+    expect(result.data.lastNames).toBe('MURILLO LIZCANO');
+    expect(result.data.businessName).toBe('INVERSIONES ABC');
+  }
 });

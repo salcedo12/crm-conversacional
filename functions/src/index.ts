@@ -26,8 +26,6 @@ export { onUserProfileWritten } from './triggers/userClaims.trigger';
 export { onLeadStatusChanged } from './triggers/leadStatusChanged.trigger';
 export { onLeadCreatedAutoCall } from './triggers/leadCreated.trigger';
 export { onMediaRehost } from './triggers/mediaRehost.trigger';
-export { onLeadSmartHomeSync } from './triggers/leadSmartHomeSync.trigger';
-export { onSmartHomeBitacoraOutbox } from './triggers/smarthomeBitacoraOutbox.trigger';
 export { sendManualMessage }  from './http/manualMessage.function';
 export { reactToMessage }     from './http/reactToMessage.function';
 export { pauseLeadAi, resumeLeadAi } from './http/aiControl.function';
@@ -55,6 +53,7 @@ export {
   listDealActivity,
   reassignDealAdvisor,
   setDealBenefitExemption,
+  updateDealFuente,
 } from './http/deals.function';
 export {
   listInventoryProjects,
@@ -78,7 +77,6 @@ export {
 } from './http/dealSignature.function';
 export {
   listSmartHomeSales,
-  syncSmartHomeSalesNow,
   setSmartHomeSaleIgnored,
   downloadSmartHomeFile,
   uploadSmartHomeSaleFile,
@@ -181,20 +179,7 @@ export {
   deleteLeadFormTemplate,
 } from './http/leadForms.function';
 export { getAdvisorReports } from './http/advisorReports.function';
-export { getWeeklyFollowUpReport } from './http/weeklyFollowUpReport.function';
-export { getSalesCommissionReport, saveSalesReportDocument, getSalesReportDocument, deleteSalesReportVersion } from './http/salesReports.function';
-export {
-  syncLeadToSmartHomeCallable as syncLeadToSmartHome,
-  listSmartHomeAdvisors,
-  listSmartHomeStages,
-  changeSmartHomeLeadAdvisor,
-  changeSmartHomeLeadStage,
-  getSmartHomeLeadBitacoraAccess,
-  postSmartHomeLeadBitacora,
-  syncSmartHomeLeadBitacora,
-  syncSmartHomeRecentActivity,
-  postSmartHomeLeadEvidence,
-} from './http/smarthome.function';
+export { saveSalesReportDocument, getSalesReportDocument, deleteSalesReportVersion } from './http/salesReports.function';
 export {
   listLeadLists,
   createLeadList,
@@ -214,13 +199,9 @@ export {
 } from './http/photoEvidence.function';
 export { exportLeadsReport } from './http/exportLeads.function';
 export { ev } from './http/evidenceLink.function';
-export { getReport317, getLeadBitacora } from './http/report317.function';
+export { postLeadEvidence } from './http/leadEvidence.function';
 export { getSmartHomeArchive, searchSmartHomeArchive } from './http/smarthomeArchive.function';
-export { syncBitacoraStatusNow } from './http/bitacoraSync.function';
-export { processBitacoraStatusSync } from './scheduled/processBitacoraStatusSync';
-export { processSmartHomeSalesSync } from './scheduled/processSmartHomeSalesSync';
 export { processDealSignatures } from './scheduled/processDealSignatures';
-export { processSmartHomeFileCopy } from './scheduled/processSmartHomeFileCopy';
 export { processReminders }   from './scheduled/reminders';
 export { processLeadReminders } from './scheduled/leadReminders';
 export { processMorningAgendaSummary, sendMorningAgendaSummaryNow } from './scheduled/processMorningAgendaSummary';
@@ -232,7 +213,6 @@ export { processLeadAnalysis } from './scheduled/processLeadAnalysis';
 export { processFirstContactReassignments } from './scheduled/processFirstContactReassignments';
 export { processAutoCalls }   from './scheduled/processAutoCalls';
 export { processPendingMedia } from './scheduled/processPendingMedia';
-export { processSmartHomeRetries } from './scheduled/processSmartHomeRetries';
 export { processErrorAlerts }  from './scheduled/processErrorAlerts';
 export { processAppointmentSla } from './scheduled/processAppointmentSla';
 export {

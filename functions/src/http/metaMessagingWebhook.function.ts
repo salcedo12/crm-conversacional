@@ -8,6 +8,7 @@ import { env }         from '../config/env';
 import { logger }      from '../utils/logger';
 import { leadsRepository }    from '../modules/leads/leads.repository';
 import { assignLead }         from '../modules/leads/leadAssignment.service';
+import { resolveLeadEntryFuente } from '../modules/leads/leadSourceLabel';
 import { messagesRepository } from '../modules/messages/messages.repository';
 import { resolveCompanyIdForChannel } from '../modules/companies/companyRouting';
 import { processLeadgenEvent, type LeadgenValue } from '../modules/metaLeads/metaLeads.service';
@@ -256,6 +257,7 @@ async function processInboundMessage(channel: LeadChannel, event: MetaMessagingE
   let lead = await leadsRepository.findByExternalId(companyId, channel, senderId);
   if (!lead) {
     const profileName = await fetchProfileName(channel, senderId);
+    const initialFuente = refMeta?.headline || (refMeta ? 'PAUTA META' : 'Redes Sociales');
     lead = await leadsRepository.create(companyId, {
       companyId,
       phone:            '',
@@ -263,6 +265,8 @@ async function processInboundMessage(channel: LeadChannel, event: MetaMessagingE
       name:             profileName ?? defaultName,
       status:           'new',
       source:           refMeta ? 'meta_ads' : organicSource,
+      fuenteUbicacion:  initialFuente,
+      fuenteUbicacionInicial: initialFuente,
       ...(refMeta ? { sourceMeta: refMeta } : {}),
       channel,
       externalId:       senderId,
@@ -306,8 +310,14 @@ async function processInboundMessage(channel: LeadChannel, event: MetaMessagingE
     lastMessageAt:   now,
     lastInboundAt:   now,
     ...(nameUpdate ? { name: nameUpdate } : {}),
-    // Re-atribución si un lead existente reescribe desde un anuncio.
-    ...(refMeta ? { source: 'meta_ads', sourceMeta: refMeta } : {}),
+    // Re-atribución si un lead existente reescribe desde un anuncio, sin perder la fuente inicial.
+    ...(refMeta
+      ? {
+          source: 'meta_ads',
+          sourceMeta: refMeta,
+          ...(!lead.fuenteUbicacionInicial ? { fuenteUbicacionInicial: resolveLeadEntryFuente(lead) || 'Redes Sociales' } : {}),
+        }
+      : {}),
   });
 
   logger.info(`[Meta Webhook] Mensaje procesado (${channel})`, { leadId: lead.id, msgId });

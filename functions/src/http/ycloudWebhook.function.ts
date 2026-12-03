@@ -665,6 +665,10 @@ async function processYcloudMessage(msg: YcloudInboundMessage): Promise<void> {
     // no el BSUID. Cierra la carrera de dos mensajes simultáneos de un cliente nuevo
     // (p. ej. un mensaje "no soportado" + el texto real llegando en el mismo segundo),
     // que antes creaban DOS leads porque el "buscar-o-crear" no era atómico.
+    const initialFuente = advisorLine
+      ? 'WhatsApp Asesor Directo'
+      : (refMeta?.headline || (leadSource === 'meta_ads' ? 'PAUTA WHATSAPP 317'
+        : leadSource === 'google_ads' ? 'PAUTA GOOGLE 317' : 'Línea WhatsApp 317'));
     const claimKey = storeNorm ? `phone_${storeNorm}` : (userId ? `wa_${userId}` : '');
     const { lead: claimedLead, created } = await leadsRepository.createWithIdentityClaim(
       companyId,
@@ -682,10 +686,8 @@ async function processYcloudMessage(msg: YcloudInboundMessage): Promise<void> {
         // Línea de asesor → fuente propia (fuera de stats/reparto). Si no, la
         // atribución normal (pauta / web / whatsapp directo al 317).
         source:          advisorLine ? ADVISOR_WHATSAPP_SOURCE : leadSource,
-        fuenteUbicacion: advisorLine
-          ? 'WhatsApp Asesor Directo'
-          : (refMeta?.headline || (leadSource === 'meta_ads' ? 'PAUTA WHATSAPP 317'
-            : leadSource === 'google_ads' ? 'PAUTA GOOGLE 317' : 'Línea WhatsApp 317')),
+        fuenteUbicacion: initialFuente,
+        fuenteUbicacionInicial: initialFuente,
         ...(!advisorLine && refMeta ? { sourceMeta: refMeta } : {}),
         inbox:           advisorLine ? 'advisor_direct' : 'central_317',
         inboxProvider:   'ycloud',

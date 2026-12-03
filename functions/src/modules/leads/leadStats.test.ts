@@ -8,14 +8,19 @@ import {
 } from './leadStats.service';
 import type { Message } from '../messages/messages.types';
 
-type Kind = 'lead' | 'advisor' | 'ai' | 'system';
+type Kind = 'lead' | 'advisor' | 'template' | 'ai' | 'system';
 
-/** Helper: construye un mensaje mínimo en el minuto `min` desde t0. */
-function msg(kind: Kind, min: number): Pick<Message, 'senderType' | 'direction' | 'createdAt'> {
+/**
+ * Helper: construye un mensaje mínimo en el minuto `min` desde t0.
+ * 'advisor' = respuesta manual del asesor (lleva advisorId); 'template' = plantilla
+ * enviada con senderType 'advisor' pero SIN advisorId (no cuenta como humano).
+ */
+function msg(kind: Kind, min: number): Pick<Message, 'senderType' | 'direction' | 'createdAt' | 'advisorId'> {
   return {
-    senderType: kind,
+    senderType: kind === 'template' ? 'advisor' : kind,
     direction: kind === 'lead' ? 'inbound' : 'outbound',
     createdAt: Timestamp.fromMillis(min * 60_000),
+    ...(kind === 'advisor' ? { advisorId: 'asesor-1' } : {}),
   };
 }
 
@@ -68,6 +73,13 @@ describe('computeStatsFromMessages', () => {
     expect(s.responseSumMs).toBe((5 + 6) * 60_000);
     expect(s.responseWithin1h).toBe(2);
     expect(s.responseBuckets.reduce((a, b) => a + b, 0)).toBe(2);
+  });
+
+  it('una plantilla (sin advisorId) cierra el pendiente sin contar como respuesta humana', () => {
+    const s = computeStatsFromMessages([msg('lead', 0), msg('template', 3)]);
+    expect(s.advisorMsgCount).toBe(0);
+    expect(s.responseCount).toBe(0);
+    expect(s.pendingInboundAt).toBeNull();
   });
 
   it('lead sin mensajes del asesor queda handled=0 y waiting', () => {

@@ -77,49 +77,6 @@ export interface AdvisorReports {
   };
 }
 
-export type WeeklyFollowUpReason =
-  | 'missing_smarthome_bitacora'
-  | 'advisor_mismatch'
-  | 'crm_activity_without_smarthome'
-  | 'stale_follow_up'
-  | 'no_smarthome_match';
-
-export interface WeeklyFollowUpItem {
-  leadId: string;
-  name: string;
-  phone: string;
-  crmAdvisor: string;
-  smartHomeAdvisor: string;
-  crmStatus: string;
-  smartHomeStage: string;
-  lastConversationAt: number | null;
-  lastSmartHomeLogAt: number | null;
-  hasBitacoraThisWeek: boolean;
-  needsFollowUp: boolean;
-  alertReason: string;
-  reasons: WeeklyFollowUpReason[];
-  lastCrmSummary: string;
-  nextAction: string;
-}
-
-export interface WeeklyFollowUpReport {
-  weekId: string;
-  rangeStart: number;
-  rangeEnd: number;
-  generatedAt: number;
-  totals: {
-    clients: number;
-    needsFollowUp: number;
-    missingBitacora: number;
-    advisorMismatch: number;
-    crmWithoutSmartHome: number;
-    staleFollowUp: number;
-    noSmartHomeMatch: number;
-    estimatedReads: number;
-  };
-  items: WeeklyFollowUpItem[];
-}
-
 export interface SalesCommissionItem {
   saleId: string;
   prospectId?: string;
@@ -191,16 +148,6 @@ export interface SalesReportDocumentVersion {
   createdByName: string;
 }
 
-export interface SalesCommissionReportResponse {
-  monthKey: string;
-  totalSales: number;
-  totalVolume: number;
-  totalCommissions: number;
-  generatedAt: number;
-  items: SalesCommissionItem[];
-  sales: SalesCommissionItem[];
-}
-
 export interface SalesReportSavePayload {
   companyId: string;
   saleId: string;
@@ -229,14 +176,6 @@ export interface SalesReportSavePayload {
 }
 
 const _get = httpsCallable<{ companyId: string; rangeDays?: number; startDate?: number; endDate?: number; refresh?: boolean }, AdvisorReports>(functions, 'getAdvisorReports');
-const _getWeeklyFollowUp = httpsCallable<
-  { companyId: string; weekOffset?: number; startDate?: number; endDate?: number; refresh?: boolean; search?: string },
-  WeeklyFollowUpReport
->(functions, 'getWeeklyFollowUpReport');
-const _getSalesCommissionReport = httpsCallable<
-  { companyId: string; monthKey?: string; refresh?: boolean },
-  SalesCommissionReportResponse
->(functions, 'getSalesCommissionReport');
 const _saveSalesReportDocument = httpsCallable<
   SalesReportSavePayload,
   {
@@ -273,41 +212,6 @@ export async function getAdvisorReports(
 ): Promise<AdvisorReports> {
   const r = await _get({ companyId, rangeDays, startDate, endDate, refresh });
   return r.data;
-}
-
-export async function getWeeklyFollowUpReport(
-  companyId: string,
-  weekOffset = 0,
-  refresh = false,
-  search = '',
-  startDate?: number,
-  endDate?: number,
-): Promise<WeeklyFollowUpReport> {
-  const r = await _getWeeklyFollowUp({ companyId, weekOffset, refresh, search, startDate, endDate });
-  return r.data;
-}
-
-export async function getSalesCommissionReport(
-  companyId: string,
-  monthKey = 'all',
-  refresh = false,
-): Promise<SalesCommissionReportResponse> {
-  const r = await _getSalesCommissionReport({ companyId, monthKey, refresh });
-  const raw = (r.data || {}) as any;
-  const items: SalesCommissionItem[] = Array.isArray(raw.items)
-    ? raw.items
-    : Array.isArray(raw.sales)
-    ? raw.sales
-    : [];
-  return {
-    monthKey: raw.monthKey || monthKey,
-    totalSales: typeof raw.totalSales === 'number' ? raw.totalSales : items.length,
-    totalVolume: typeof raw.totalVolume === 'number' ? raw.totalVolume : 0,
-    totalCommissions: typeof raw.totalCommissions === 'number' ? raw.totalCommissions : 0,
-    generatedAt: typeof raw.generatedAt === 'number' ? raw.generatedAt : Date.now(),
-    items,
-    sales: items,
-  };
 }
 
 export async function saveSalesReportDocument(

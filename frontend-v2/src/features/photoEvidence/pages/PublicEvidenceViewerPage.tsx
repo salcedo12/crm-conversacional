@@ -32,7 +32,6 @@ export function PublicEvidenceViewerPage() {
         actionLabel: 'Registro Fotográfico',
         context: 'Comercial',
         createdAt: Date.now(),
-        smartHomeSynced: true,
       });
       return;
     }
@@ -145,11 +144,6 @@ export function PublicEvidenceViewerPage() {
                   <span className="rounded-full bg-violet-600/20 border border-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-300">
                     {evidence.actionLabel || 'Registro'}
                   </span>
-                  {evidence.smartHomeSynced && (
-                    <span className="rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
-                      Enviado a SmartHome ✓
-                    </span>
-                  )}
                 </div>
               </div>
 

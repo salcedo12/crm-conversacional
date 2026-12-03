@@ -35,6 +35,22 @@ export function signatureDealStatus(deal: Pick<Deal, 'documents' | 'status'>): D
   return 'plan_listo';
 }
 
+/**
+ * Regla comercial de "venta" (informe comercial): todos los COMPRADORES firmaron la preventa
+ * y la promesa vigentes. No espera al representante de Meraki ni al avalador, que tardan días.
+ */
+export function buyersSignedBothContracts(deal: Pick<Deal, 'documents' | 'status'>): boolean {
+  if (deal.status === 'anulado') return false;
+  return (['preventa', 'promesa'] as const).every((kind) => {
+    const doc = latest(deal, kind);
+    if (!doc?.docublockDocumentId) return false;
+    if (doc.signatureStatus === 'firmado') return true;
+    if (!isPendingSignature(doc.signatureStatus)) return false;
+    const buyers = (doc.signature?.signers ?? []).filter((s) => s.source === 'buyer');
+    return buyers.length > 0 && buyers.every((s) => s.signed);
+  });
+}
+
 export interface SignatureStopActivityInput {
   status:               'anulado' | 'rechazado' | 'vencido';
   documentLabel:        string;

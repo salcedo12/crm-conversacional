@@ -108,6 +108,7 @@ export async function ingestWebLead(input: WebLeadInput): Promise<WebLeadResult>
   };
 
   if (!lead) {
+    const initialFuente = attrib.utm_campaign || 'Página Web';
     lead = await leadsRepository.create(companyId, {
       companyId,
       phone,
@@ -116,7 +117,8 @@ export async function ingestWebLead(input: WebLeadInput): Promise<WebLeadResult>
       name:            input.name || (phone ? `Lead ${phone}` : 'Lead de formulario web'),
       status:          'new',
       source:          'web',
-      fuenteUbicacion: attrib.utm_campaign || 'Página Web',
+      fuenteUbicacion: initialFuente,
+      fuenteUbicacionInicial: initialFuente,
       inbox:           'central_317',
       inboxProvider:   'ycloud',
       aiEnabled:       true,

@@ -141,7 +141,7 @@ export function extractDealSalesReportInitialValues(deal: DealSummary): DealSale
     discount: rawBenefit ? formatCopCurrency(rawBenefit) : '$ 0',
     referralApplies: hasReferral ? 'SI' : 'NO',
     referralName: refName,
-    saleType: 'DIRECTA',
+    saleType: (deal.fuenteUbicacionInicial || deal.fuenteUbicacion || 'DIRECTA').trim(),
     commissions,
   };
 }

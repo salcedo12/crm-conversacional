@@ -165,8 +165,11 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
 
   // ─── Aprobación de plazo especial por WhatsApp (Gerencia) ───
   const [approvalMethod, setApprovalMethod] = useState<'whatsapp' | 'manual'>('whatsapp');
-  const initialPhone = (deal.planApproval?.approverPhone?.replace(/^\+57/, '') || '3148209662');
-  const [approverPhone, setApproverPhone] = useState(initialPhone === '3148209692' ? '3148209662' : initialPhone);
+  // Número de Gerencia (Don Jhon). Debe coincidir con configs/dealApprovals.approverPhones en el servidor.
+  const GERENCIA_PHONE = '3112222105';
+  const savedPhone = deal.planApproval?.approverPhone?.replace(/^\+57/, '');
+  const initialPhone = !savedPhone || savedPhone === '3148209662' || savedPhone === '3148209692' ? GERENCIA_PHONE : savedPhone;
+  const [approverPhone, setApproverPhone] = useState(initialPhone);
   const [approverName] = useState(deal.planApproval?.approverName || 'Don Jhon (Gerencia)');
   const [requestingApproval, setRequestingApproval] = useState(false);
   const rawApprStatus = deal.planApproval?.status;
@@ -811,7 +814,7 @@ export function DealPlanModal({ companyId, deal, onClose, onSaved }: DealPlanMod
                       <input
                         className={inputCls}
                         value={approverPhone}
-                        placeholder="Ej: 3148209662"
+                        placeholder="Ej: 3112222105"
                         onChange={(e) => setApproverPhone(e.target.value)}
                       />
                     </Field>

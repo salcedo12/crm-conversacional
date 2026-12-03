@@ -6,110 +6,12 @@ import { logger } from '../utils/logger';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES, ADMIN_ROLES } from '../lib/authContext';
 import { leadsRepository } from '../modules/leads/leads.repository';
 import type { Lead } from '../modules/leads/leads.types';
-import { resolveOwnerId } from '../modules/smarthome/smarthomeSync.service';
-import { postLeadSmartHomeManualEvent } from '../modules/smarthome/smarthomeAdmin.service';
-import { resolveSmartHomeProspectForLead } from '../modules/smarthome/smarthomeEvents.service';
-import { getSmartHomeUsers } from '../integrations/smarthome/smarthome.client';
 import { phoneTail, toNormalizedPhone } from '../utils/phone';
 
 async function crmUserName(companyId: string, uid: string): Promise<string> {
   const snap = await db.collection('companies').doc(companyId).collection('users').doc(uid).get();
   const data = snap.data() ?? {};
   return String(data.displayName || data.email || uid).trim();
-}
-
-function cleanText(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function recordValue(record: Record<string, unknown>, keys: string[]): string {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-    if (typeof value === 'number') return String(value);
-  }
-  return '';
-}
-
-async function getSmartHomeAccess(
-  companyId: string,
-  uid: string,
-  lead: Awaited<ReturnType<typeof leadsRepository.findById>>
-): Promise<{ allowed: boolean; message: string; actorSmartHomeUserId?: string; authorName?: string }> {
-  if (!lead) return { allowed: false, message: 'Lead no encontrado.' };
-
-  const actor = await resolveOwnerId(companyId, uid);
-  if (!actor.ownerId) {
-    return { allowed: false, message: 'Tu usuario no tiene asesor asociado en SmartHome.' };
-  }
-
-  const authorName = await crmUserName(companyId, uid);
-  const ref = await resolveSmartHomeProspectForLead(lead);
-  if (!ref) {
-    // Si no tiene prospecto en SmartHome todavía, permitimos al asesor asignado registrar
-    if (lead.assignedTo === uid) {
-      return { allowed: true, message: '', actorSmartHomeUserId: actor.ownerId, authorName };
-    }
-    return { allowed: false, message: 'Prospecto de SmartHome no encontrado.' };
-  }
-
-  const prospect = ref.prospect as Record<string, unknown>;
-  const ownerId = recordValue(prospect, [
-    'ownerId', 'OwnerId', 'userId', 'UserId', 'sellerId', 'SellerId',
-    'advisorId', 'AdvisorId', 'asesorId', 'AsesorId', 'vendedorId', 'VendedorId',
-  ]);
-  const storedAdvisorId = String(lead.smartHomeAdvisorId ?? '').trim();
-
-  if (ownerId) {
-    if (ownerId !== actor.ownerId) {
-      return {
-        allowed: false,
-        message: 'Este prospecto está asignado a otro asesor en SmartHome.',
-      };
-    }
-    return { allowed: true, message: '', actorSmartHomeUserId: actor.ownerId, authorName };
-  }
-
-  if (storedAdvisorId) {
-    if (storedAdvisorId !== actor.ownerId) {
-      return {
-        allowed: false,
-        message: 'Este prospecto está asignado a otro asesor en SmartHome.',
-      };
-    }
-    return { allowed: true, message: '', actorSmartHomeUserId: actor.ownerId, authorName };
-  }
-
-  if (lead.assignedTo === uid && lead.smartHomeCustomerId) {
-    return { allowed: true, message: '', actorSmartHomeUserId: actor.ownerId, authorName };
-  }
-
-  const ownerName = cleanText(recordValue(prospect, [
-    'ownerName', 'OwnerName', 'sellerName', 'SellerName',
-    'advisorName', 'AdvisorName', 'Asesor', 'Vendedor',
-  ]));
-
-  const users = await getSmartHomeUsers(true);
-  const smartHomeUser = users?.find((u) => u.userId === actor.ownerId);
-  const allowedNames = [
-    `${smartHomeUser?.firstName ?? ''} ${smartHomeUser?.lastName ?? ''}`,
-    smartHomeUser?.email,
-    authorName,
-  ].map(cleanText).filter(Boolean);
-
-  if (ownerName && !allowedNames.some((n) => n && (n === ownerName || n.includes(ownerName) || ownerName.includes(n)))) {
-    return {
-      allowed: false,
-      message: `Este prospecto aparece asignado a "${recordValue(prospect, ['ownerName', 'sellerName', 'advisorName', 'Asesor'])}" en SmartHome.`,
-    };
-  }
-
-  return { allowed: true, message: '', actorSmartHomeUserId: actor.ownerId, authorName };
 }
 
 export const searchLeadForPhotoEvidence = onCall(
@@ -184,17 +86,17 @@ export const searchLeadForPhotoEvidence = onCall(
 
     const isAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role as never);
     const isAssigned = lead.assignedTo === ctx.uid;
-    const smartHomeAccess = await getSmartHomeAccess(companyId, ctx.uid, lead);
 
-    // Puede subir evidencia si es el asesor asignado en CRM, o tiene acceso SmartHome, o es admin
-    const canUpload = isAdmin || isAssigned || smartHomeAccess.allowed;
+
+    // Puede subir evidencia el asesor asignado en el CRM o un administrador.
+    const canUpload = isAdmin || isAssigned;
 
     let permissionMessage = '';
     if (!canUpload) {
       if (assignedAdvisorName !== 'Sin asignar') {
         permissionMessage = `Este contacto está asignado al asesor ${assignedAdvisorName}. Solo el asesor propietario o un administrador puede registrar evidencias fotográficas.`;
       } else {
-        permissionMessage = smartHomeAccess.message || 'No tienes permisos para registrar evidencias en este contacto.';
+        permissionMessage = 'No tienes permisos para registrar evidencias en este contacto.';
       }
     }
 
@@ -218,8 +120,6 @@ export const searchLeadForPhotoEvidence = onCall(
         authorId: d.authorId,
         authorName: d.authorName,
         createdAt: d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : (d.createdAt ?? null),
-        smartHomeSynced: !!d.smartHomeSynced,
-        smartHomeResult: d.smartHomeResult ?? null,
       };
     });
 
@@ -232,8 +132,6 @@ export const searchLeadForPhotoEvidence = onCall(
         status: lead.status || 'new',
         assignedTo: lead.assignedTo ?? null,
         assignedAdvisorName,
-        smartHomeCustomerId: lead.smartHomeCustomerId ?? null,
-        smartHomeSyncError: lead.smartHomeSyncError ?? null,
       },
       canUpload,
       message: permissionMessage,
@@ -267,43 +165,15 @@ export const submitPhotoEvidence = onCall(
 
     const isAdmin = ctx.platformAdmin || ADMIN_ROLES.includes(ctx.role as never);
     const isAssigned = lead.assignedTo === ctx.uid;
-    const smartHomeAccess = await getSmartHomeAccess(input.companyId, ctx.uid, lead);
 
-    if (!isAdmin && !isAssigned && !smartHomeAccess.allowed) {
+
+    if (!isAdmin && !isAssigned) {
       throw new HttpsError('permission-denied', 'No tienes permiso para registrar evidencia en este contacto.');
     }
 
     const currentAuthorName = await crmUserName(input.companyId, ctx.uid);
 
-    // Preparar el contenido del evento para SmartHome
-    const eventTextLines = [
-      input.notes.trim() ? input.notes.trim() : 'Registro de evidencia fotográfica.',
-      '',
-      `📷 Evidencia fotográfica: ${input.photoUrl}`,
-    ];
-    const eventContent = eventTextLines.join('\n');
 
-    let smartHomeResult: { ok: boolean; reason?: string; prospectId?: string } | null = null;
-
-    try {
-      smartHomeResult = await postLeadSmartHomeManualEvent(lead, {
-        authorName: currentAuthorName,
-        actionLabel: input.actionLabel,
-        context: input.context,
-        eventContent,
-        isAnEvent: input.isAnEvent,
-        userId: smartHomeAccess.actorSmartHomeUserId,
-        ...(input.scheduledDate ? { scheduledDate: input.scheduledDate } : {}),
-      });
-    } catch (shErr) {
-      logger.warn('[PhotoEvidence] SmartHome event error', {
-        error: shErr instanceof Error ? shErr.message : String(shErr),
-      });
-      smartHomeResult = {
-        ok: false,
-        reason: shErr instanceof Error ? shErr.message : 'Error al conectar con SmartHome',
-      };
-    }
 
     const now = FieldValue.serverTimestamp();
     const evidenceData = {
@@ -321,8 +191,6 @@ export const submitPhotoEvidence = onCall(
       authorId: ctx.uid,
       authorName: currentAuthorName,
       createdAt: now,
-      smartHomeSynced: !!smartHomeResult?.ok,
-      smartHomeResult: smartHomeResult ?? null,
     };
 
     // 1. Guardar en la subcolección del lead
@@ -358,14 +226,11 @@ export const submitPhotoEvidence = onCall(
       companyId: input.companyId,
       leadId: input.leadId,
       evidenceId: leadEvidenceRef.id,
-      smartHomeSynced: smartHomeResult?.ok,
     });
 
     return {
       ok: true,
       evidenceId: leadEvidenceRef.id,
-      smartHomeSynced: !!smartHomeResult?.ok,
-      smartHomeResult,
     };
   }
 );
@@ -413,8 +278,6 @@ export const listPhotoEvidences = onCall(
         authorId: d.authorId,
         authorName: d.authorName,
         createdAt: d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : (d.createdAt ?? null),
-        smartHomeSynced: !!d.smartHomeSynced,
-        smartHomeResult: d.smartHomeResult ?? null,
       };
     });
 

@@ -194,7 +194,8 @@ export function buildContractData(input: ContractInputs): ContractData {
       esPrimera: index === 0,
     })),
     'plan.totalTerreno': pesos(summary.totalLand),
-    'plan.numeroCuotas': String(summary.installments.filter((i) => i.kind === 'ordinaria').length),
+    // NUMERO DE CUOTAS de la preventa = ordinarias + extraordinarias (34 + 6 = 40 en un plan a 40 meses).
+    'plan.numeroCuotas': String(summary.installments.filter((i) => i.kind === 'ordinaria' || i.kind === 'extraordinaria').length),
     'plan.plazo': String(plan.termMonths || spannedMonths),
     'plan.plazoMeses': String(plan.termMonths || spannedMonths),
     'plan.valorTotal': pesos(summary.installmentsTotal),

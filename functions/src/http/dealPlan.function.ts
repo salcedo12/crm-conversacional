@@ -5,7 +5,7 @@ import { db } from '../lib/admin';
 import { logger } from '../utils/logger';
 import { requireAuth, requireRole, assertCompany, WRITE_ROLES } from '../lib/authContext';
 import { canEditDealConditions, draftStatusFor, EDITABLE_STATUSES, isAdmin, loadDeal, parseInput, userDisplayName } from '../modules/deals/dealAccess';
-import { dealActivityDoc, dealActivityRef, money as formatMoney, syncDealActivityToLeadAndSmartHome } from '../modules/deals/dealAudit';
+import { dealActivityDoc, dealActivityRef, money as formatMoney, syncDealActivityToLead } from '../modules/deals/dealAudit';
 import { parseCivilDate } from '../modules/deals/civilDate';
 import { computeEarnestMoney, summarizePlan, termIssue } from '../modules/deals/paymentPlan';
 import { getProjectLegalProfile } from '../modules/deals/legalProfiles';
@@ -182,7 +182,7 @@ export const saveDealPlan = onCall({ region: 'us-central1', timeoutSeconds: 30 }
     createdAt: now,
   }));
   await batch.commit();
-  await syncDealActivityToLeadAndSmartHome({
+  await syncDealActivityToLead({
     companyId: data.companyId,
     leadId: deal.leadId,
     dealId: deal.id,

@@ -92,8 +92,6 @@ export async function searchLeadForPhotoEvidence(companyId: string, phone: strin
         status: data.status || 'new',
         assignedTo: data.assignedTo ?? null,
         assignedAdvisorName,
-        smartHomeCustomerId: data.smartHomeCustomerId ?? null,
-        smartHomeSyncError: data.smartHomeSyncError ?? null,
       },
       canUpload: true,
       message: '',
@@ -146,10 +144,10 @@ export async function submitPhotoEvidence(input: SubmitPhotoEvidenceInput): Prom
       return result.data;
     }
   } catch (fnErr) {
-    console.warn('[photoEvidence.service] Cloud function submit error, falling back to Firestore & SmartHome bitacora:', fnErr);
+    console.warn('[photoEvidence.service] Cloud function submit error, falling back to Firestore:', fnErr);
   }
 
-  // Fallback directo a Firestore y SmartHome
+  // Fallback directo a Firestore
   try {
     const evidenceData: any = {
       companyId: input.companyId,
@@ -162,7 +160,6 @@ export async function submitPhotoEvidence(input: SubmitPhotoEvidenceInput): Prom
       isAnEvent: !!input.isAnEvent,
       scheduledDate: input.scheduledDate || null,
       createdAt: firestore.FieldValue.serverTimestamp(),
-      smartHomeSynced: false,
     };
 
     const leadEvidenceRef = await firestore()
@@ -183,41 +180,6 @@ export async function submitPhotoEvidence(input: SubmitPhotoEvidenceInput): Prom
         id: leadEvidenceRef.id,
       });
 
-    let smartHomeSynced = false;
-    try {
-      const postEvidenceFn = callable<any, any>('postSmartHomeLeadEvidence');
-      const res = await postEvidenceFn({
-        companyId: input.companyId,
-        leadId: input.leadId,
-        note: input.notes.trim() || undefined,
-        actionLabel: input.actionLabel,
-        context: input.context,
-        attachments: [
-          {
-            downloadUrl: input.photoUrl,
-            storagePath: input.storagePath,
-            contentType: 'image/jpeg',
-            fileName: 'evidencia.jpg',
-          },
-        ],
-      });
-      smartHomeSynced = !!res.data?.sentToSmartHome;
-    } catch {
-      try {
-        const postBitacoraFn = callable<any, any>('postSmartHomeLeadBitacora');
-        const res = await postBitacoraFn({
-          companyId: input.companyId,
-          leadId: input.leadId,
-          actionLabel: input.actionLabel,
-          context: input.context,
-          eventContent: `${input.notes.trim()}\n\n📷 Evidencia: ${input.photoUrl}`,
-          isAnEvent: input.isAnEvent,
-          scheduledDate: input.scheduledDate,
-        });
-        smartHomeSynced = !!res.data?.ok;
-      } catch {}
-    }
-
     await firestore()
       .collection('companies')
       .doc(input.companyId)
@@ -231,8 +193,6 @@ export async function submitPhotoEvidence(input: SubmitPhotoEvidenceInput): Prom
     return {
       ok: true,
       evidenceId: leadEvidenceRef.id,
-      smartHomeSynced,
-      smartHomeResult: { ok: smartHomeSynced },
     };
   } catch (fsSubmitErr: any) {
     console.error('[photoEvidence.service] submitPhotoEvidence fallback error:', fsSubmitErr);
@@ -293,8 +253,6 @@ export async function listRecentPhotoEvidences(
         authorId: data.authorId || '',
         authorName: data.authorName || 'Asesor',
         createdAt: createdAtMs,
-        smartHomeSynced: !!data.smartHomeSynced,
-        smartHomeResult: data.smartHomeResult || null,
       };
     });
   } catch (fsErr) {

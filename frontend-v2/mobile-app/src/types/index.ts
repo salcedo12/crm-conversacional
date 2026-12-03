@@ -290,12 +290,6 @@ export interface PhotoEvidenceItem {
   authorId: string;
   authorName: string;
   createdAt: number | null;
-  smartHomeSynced: boolean;
-  smartHomeResult?: {
-    ok: boolean;
-    reason?: string;
-    prospectId?: string;
-  } | null;
 }
 
 export interface SearchedLeadData {
@@ -305,11 +299,6 @@ export interface SearchedLeadData {
   status: string;
   assignedTo: string | null;
   assignedAdvisorName: string;
-  smartHomeCustomerId: string | null;
-  smartHomeSyncError: string | null;
-  smartHomeAdvisor?: string | null;
-  smartHomeStage?: string | null;
-  smartHomeScore?: number | null;
 }
 
 export interface SearchLeadResult {
@@ -335,12 +324,6 @@ export interface SubmitPhotoEvidenceInput {
 export interface SubmitPhotoEvidenceResult {
   ok: boolean;
   evidenceId: string;
-  smartHomeSynced: boolean;
-  smartHomeResult?: {
-    ok: boolean;
-    reason?: string;
-    prospectId?: string;
-  } | null;
 }
 
 export type MainTabsParams = {

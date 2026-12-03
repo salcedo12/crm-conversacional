@@ -25,7 +25,6 @@ import {
   reassignLead,
   recordLeadAudit,
   subscribeLeadSources,
-  syncSmartHomeLeadBitacora,
   type LeadSourceItem,
 } from '../services/enterprise';
 import { isAdminRole, type RootStackParams } from '../types';
@@ -230,11 +229,6 @@ export function DatabaseScreen({ navigation }: Props) {
   const [savingSource, setSavingSource] = useState(false);
   const [sourceSuccess, setSourceSuccess] = useState(false);
 
-  const [syncingBitacora, setSyncingBitacora] = useState(false);
-  const [syncFeedback, setSyncFeedback] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
 
   const handleBack = () => {
     if (navigation.canGoBack()) navigation.goBack();
@@ -445,7 +439,6 @@ export function DatabaseScreen({ navigation }: Props) {
     setCustomSourceText('');
     setReassignSuccess(false);
     setSourceSuccess(false);
-    setSyncFeedback(null);
   };
 
   const refreshSingleLead = async (leadId: string) => {
@@ -581,34 +574,6 @@ export function DatabaseScreen({ navigation }: Props) {
       setTimeout(() => setSourceSuccess(false), 2500);
     } finally {
       setSavingSource(false);
-    }
-  };
-
-  const handleSyncSmartHome = async () => {
-    if (!companyId || !selectedLead || syncingBitacora) return;
-    setSyncingBitacora(true);
-    setSyncFeedback(null);
-    try {
-      const res = await syncSmartHomeLeadBitacora(companyId, selectedLead.id);
-      await refreshSingleLead(selectedLead.id);
-      const count = res?.bitacorasCount ?? res?.synced ?? res?.total ?? null;
-      setSyncFeedback({
-        ok: true,
-        text:
-          count !== null
-            ? `Sincronizado con SmartHome (${count} registros en bitácora).`
-            : 'Bitácora actualizada desde SmartHome API.',
-      });
-    } catch (err) {
-      setSyncFeedback({
-        ok: false,
-        text:
-          err instanceof Error
-            ? err.message
-            : 'No se pudo consultar SmartHome API para este contacto.',
-      });
-    } finally {
-      setSyncingBitacora(false);
     }
   };
 
@@ -1223,7 +1188,7 @@ export function DatabaseScreen({ navigation }: Props) {
                     )}
                   </View>
 
-                  {/* Bitácoras SmartHome */}
+                  {/* Bitácoras */}
                   <View
                     style={[
                       styles.detailCard,
@@ -1232,48 +1197,13 @@ export function DatabaseScreen({ navigation }: Props) {
                   >
                     <View style={styles.rowBetween}>
                       <Text style={[styles.detailCardLabel, { color: palette.textSubtle }]}>
-                        BITÁCORAS SMARTHOME ({selectedLead.smarthomeBitacoras.length})
+                        BITÁCORAS ({selectedLead.smarthomeBitacoras.length})
                       </Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={syncingBitacora}
-                        onPress={() => void handleSyncSmartHome()}
-                        icon={<Icon name="RefreshCw" size={12} color={palette.textPrimary} />}
-                      >
-                        Alimentar API SH
-                      </Button>
                     </View>
-
-                    {syncFeedback ? (
-                      <View
-                        style={[
-                          styles.alertBox,
-                          {
-                            marginTop: 8,
-                            backgroundColor: syncFeedback.ok
-                              ? palette.emeraldBg
-                              : palette.roseBg,
-                            borderColor: syncFeedback.ok
-                              ? palette.emeraldBorder
-                              : palette.roseBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            color: syncFeedback.ok ? palette.emeraldText : palette.roseText,
-                          }}
-                        >
-                          {syncFeedback.text}
-                        </Text>
-                      </View>
-                    ) : null}
 
                     {selectedLead.smarthomeBitacoras.length === 0 ? (
                       <Text style={{ fontSize: 12, color: palette.textSubtle, marginTop: 8 }}>
-                        No hay bitácoras importadas aún. Usa &quot;Alimentar API SH&quot; para consultar SmartHome en vivo.
+                        No hay bitácoras registradas para este contacto.
                       </Text>
                     ) : (
                       <View style={{ gap: 8, marginTop: 10 }}>

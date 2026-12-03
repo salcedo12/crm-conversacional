@@ -41,7 +41,7 @@ import type { Deal, PaymentPlan } from '../modules/deals/deals.types';
 // Quién puede aprobar NO lo decide el asesor: solo números de gerencia
 // configurados en companies/{companyId}/configs/dealApprovals { approverPhones: [] }.
 // Si no hay configuración se usa el número de gerencia histórico.
-const DEFAULT_APPROVER_PHONES = ['+573148209662'];
+const DEFAULT_APPROVER_PHONES = ['+573112222105'];
 const DEFAULT_APPROVAL_TEMPLATE = 'autorizacion_plan_especial';
 
 async function getDealApprovalConfig(companyId: string): Promise<{

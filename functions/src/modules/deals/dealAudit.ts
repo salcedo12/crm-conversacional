@@ -16,7 +16,8 @@ export type DealActivityEvent =
   | 'sent_to_signature'
   | 'signature_update'
   | 'advisor_reassigned'
-  | 'benefit_exemption';
+  | 'benefit_exemption'
+  | 'source_updated';
 
 export interface DealActivityInput {
   companyId:       string;
@@ -28,7 +29,6 @@ export interface DealActivityInput {
   title:           string;
   lines?:          string[];
   createdAt?:      Timestamp;
-  syncToSmartHome?: boolean;
 }
 
 export const leadRef = (companyId: string, leadId: string) =>
@@ -90,7 +90,7 @@ export function dealActivityDoc(input: DealActivityInput) {
  * (`bitacoras`, `metadata.smarthomeBitacoras`, últimos seguimientos)
  * para que "Línea de Tiempo de Gestiones" y "Falta Seguimiento" estén al día.
  */
-export async function syncDealActivityToLeadAndSmartHome(input: DealActivityInput): Promise<void> {
+export async function syncDealActivityToLead(input: DealActivityInput): Promise<void> {
   if (!input.companyId || !input.leadId) return;
   try {
     const lRef = leadRef(input.companyId, input.leadId);
@@ -153,10 +153,10 @@ export async function syncDealActivityToLeadAndSmartHome(input: DealActivityInpu
   }
 }
 
-/** Escribe la nota de auditoría en `leads/{id}/notes` y sincroniza ficha + Gestión Comercial + SmartHome. */
+/** Escribe la nota de auditoría en `leads/{id}/notes` y sincroniza ficha + Gestión Comercial. */
 export async function writeDealActivity(input: DealActivityInput): Promise<void> {
   await dealActivityRef(input.companyId, input.leadId).set(dealActivityDoc(input));
-  await syncDealActivityToLeadAndSmartHome(input);
+  await syncDealActivityToLead(input);
 }
 
 export function money(value: number): string {
