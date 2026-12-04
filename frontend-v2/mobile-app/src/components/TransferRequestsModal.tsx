@@ -69,8 +69,16 @@ export function TransferRequestsModal({
     setLoading(true);
     setError(null);
     try {
-      const items = await listLeadTransferRequests(companyId, 'all');
-      setRequests(items);
+      const [pendingItems, allItems] = await Promise.all([
+        listLeadTransferRequests(companyId, 'pending'),
+        listLeadTransferRequests(companyId, 'all'),
+      ]);
+      const merged = new Map<string, LeadTransferRequestItem>();
+      for (const item of pendingItems) merged.set(item.id, item);
+      for (const item of allItems) {
+        if (!merged.has(item.id)) merged.set(item.id, item);
+      }
+      setRequests(Array.from(merged.values()));
     } catch (err: any) {
       setError(err?.message || 'No se pudieron cargar las solicitudes de traslado.');
     } finally {

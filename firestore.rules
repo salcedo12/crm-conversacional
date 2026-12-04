@@ -260,7 +260,7 @@ service cloud.firestore {
       }
 
       // ── Solicitudes de Traslado y Reasignación de Leads ────────────────────
-      match /leadTransferRequests/{requestId} {
+      match /transferRequests/{requestId} {
         allow read:  if isAdmin(companyId) || (inCompany(companyId) && resource.data.requesterId == request.auth.uid);
         allow write: if false;
       }

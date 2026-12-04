@@ -102,7 +102,7 @@ export function DashboardLayout() {
       .catch(() => {});
 
     const q = query(
-      collection(db, 'companies', companyId, 'leadTransferRequests'),
+      collection(db, 'companies', companyId, 'transferRequests'),
       where('status', '==', 'pending')
     );
     const unsub = onSnapshot(
