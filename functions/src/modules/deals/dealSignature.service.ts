@@ -15,6 +15,7 @@ import {
 import {
   buyerEndorsement,
   documentProgress,
+  mergeSignerProgress,
   isMerakiUser,
   placeKey,
   matchCity,
@@ -299,7 +300,7 @@ export async function sendToSignature(opts: {
       if (doc.docublockDocumentId && isPendingSignature(doc.signatureStatus)) continue;
       if (doc.signatureStatus === 'firmado') continue;
       const pdf = await opts.pdfOf(doc);
-      const { id } = await createPdfDocument({
+      const created = await createPdfDocument({
         name: docublockName(deal, plan.kind, buyerProfiles),
         filename: opts.fileNameOf(doc).replace(/\.docx$/, '.pdf'),
         baseFile: pdf.toString('base64'),
@@ -309,6 +310,8 @@ export async function sendToSignature(opts: {
         relatedInfo: { crmCompanyId: input.companyId, crmDealId: deal.id, documento: plan.kind, version: String(doc.version), lote: `${deal.lot.sector} ${deal.lot.lotNumber}` },
         ...(responsible ? { user: responsible._id } : {}),
       });
+      const initialProgress = created.document ? documentProgress(created.document) : null;
+      const signers = initialProgress ? mergeSignerProgress(plan.signers, initialProgress.signers) : plan.signers;
       const signature: DealSignature = {
         templateId: plan.template._id,
         templateName: plan.template.name.trim(),
@@ -316,16 +319,17 @@ export async function sendToSignature(opts: {
         directoryName: plan.directory.name.trim(),
         ...(responsible ? { responsibleId: responsible._id, responsibleName: userFullName(responsible) } : {}),
         requirePhoto: input.requirePhoto,
-        signers: plan.signers,
+        signers,
         sentBy: actor.uid,
+        ...(initialProgress?.expiresAt ? { expiresAt: initialProgress.expiresAt } : {}),
         previousDocumentIds: [...(doc.signature?.previousDocumentIds ?? []), ...(doc.docublockDocumentId ? [doc.docublockDocumentId] : [])],
         lastError: null,
       };
-      doc = { ...doc, docublockDocumentId: id, signatureStatus: 'en_firma', sentAt: Timestamp.now(), signature };
+      doc = { ...doc, docublockDocumentId: created.id, signatureStatus: 'en_firma', sentAt: Timestamp.now(), signature };
       deal.documents = (deal.documents ?? []).map((d) => (d.kind === doc.kind && d.version === doc.version ? doc : d));
       await saveSignatureState(ref, deal);
       sent.push(plan.kind);
-      logger.info('[DealSignature] Enviado a DocuBlock', { dealId: deal.id, kind: plan.kind, version: doc.version, docublockId: id });
+      logger.info('[DealSignature] Enviado a DocuBlock', { dealId: deal.id, kind: plan.kind, version: doc.version, docublockId: created.id });
     }
   } catch (err) {
     // Si no alcanzó a salir ningún contrato a DocuBlock, restauramos el estado previo del lote.
@@ -394,6 +398,7 @@ export async function sendExtraToSignature(opts: {
   const pdfStoragePath = `companies/${input.companyId}/deals/${deal.id}/extra-signatures/${id}.pdf`;
 
   let docublockId: string;
+  let initialProgress: ReturnType<typeof documentProgress> | null = null;
   try {
     const res = await createPdfDocument({
       name: docName,
@@ -406,6 +411,7 @@ export async function sendExtraToSignature(opts: {
       ...(responsible ? { user: responsible._id } : {}),
     });
     docublockId = res.id;
+    if (res.document) initialProgress = documentProgress(res.document);
   } catch (err) {
     if (err instanceof DocuBlockError) {
       throw new HttpsError('unavailable', `DocuBlock rechazó el envío: ${err.message}`);
@@ -415,6 +421,7 @@ export async function sendExtraToSignature(opts: {
 
   await storage.bucket().file(pdfStoragePath).save(input.pdfBuffer, { contentType: 'application/pdf', resumable: false });
 
+  const extraSigners = initialProgress ? mergeSignerProgress(built.signers, initialProgress.signers) : built.signers;
   const extra: ExtraSignatureDocument = {
     id,
     name: input.name.trim(),
@@ -432,8 +439,9 @@ export async function sendExtraToSignature(opts: {
       directoryName: directory.name.trim(),
       ...(responsible ? { responsibleId: responsible._id, responsibleName: userFullName(responsible) } : {}),
       requirePhoto: input.requirePhoto,
-      signers: built.signers,
+      signers: extraSigners,
       sentBy: actor.uid,
+      ...(initialProgress?.expiresAt ? { expiresAt: initialProgress.expiresAt } : {}),
       previousDocumentIds: [],
       lastError: null,
     },
@@ -553,16 +561,7 @@ async function syncDocuBlockItem(
   if (!item.docublockDocumentId || !isPendingSignature(item.signatureStatus)) return false;
   try {
     const progress = documentProgress(await getDocument(item.docublockDocumentId));
-    const signers = (item.signature?.signers ?? []).map((s) => {
-      // DocuBlock conserva el correo que ya tenía la persona (si estaba registrada por su cédula),
-      // así que se empareja por tipo de firmante (único en el documento, salvo "Avalador"), luego por correo o nombre.
-      const key = (v: string) => placeKey(v);
-      const sameType = progress.signers.filter((p) => key(p.typeSign) === key(s.typeSign));
-      const match = (sameType.length === 1 ? sameType[0] : undefined)
-        ?? progress.signers.find((p) => p.email && p.email.toLowerCase() === s.email.toLowerCase())
-        ?? sameType.find((p) => key(p.name) === key(s.name));
-      return match ? { ...s, signed: match.signed, docublockSignerId: match.endorsementId || s.docublockSignerId } : s;
-    });
+    const signers = mergeSignerProgress(item.signature?.signers ?? [], progress.signers);
     const newlySigned = signers.filter((s, i) => s.signed && !item.signature?.signers[i]?.signed).map((s) => s.name);
     item.lastStatusCheckAt = Timestamp.now();
     if (item.signature) item.signature = { ...item.signature, signers, expiresAt: progress.expiresAt, lastError: null };
@@ -739,7 +738,7 @@ export async function applyDocuBlockWebhookEvent(
     actorName: 'DocuBlock',
     event: 'signature_update',
     title: `${label}: firma ${actionLabel}`,
-    lines: [`Evento webhook v2 (${event.type})`],
+    lines: [`Evento webhook v${event.version} (${event.type})`],
   });
   return { matched: true, changed: true };
 }

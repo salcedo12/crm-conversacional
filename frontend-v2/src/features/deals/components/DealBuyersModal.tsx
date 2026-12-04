@@ -152,7 +152,15 @@ export function DealBuyersModal({ companyId, deal, lead, fallbackBuyers, onClose
       await saveDealBuyers(companyId, deal.id, buyers.map(({ data: b }) => ({
         ...b,
         mobile: normalizeMobile(b.mobile),
-        ...(b.personKind === 'juridica' ? { birthDate: undefined, maritalStatus: undefined, gender: undefined } : {}),
+        ...(b.personKind === 'juridica'
+          ? {
+              birthDate: undefined,
+              maritalStatus: undefined,
+              gender: undefined,
+              businessName: b.firstNames.trim() || undefined,
+              identificationRepLegal: b.identificationRepLegal?.trim() || undefined,
+            }
+          : { businessName: undefined, identificationRepLegal: undefined }),
       })));
       await onSaved();
     } catch (err) {
@@ -296,10 +304,16 @@ export function DealBuyersModal({ companyId, deal, lead, fallbackBuyers, onClose
                       <input className={inputCls} value={b.firstNames} autoCapitalize="characters" autoComplete="off"
                         onChange={(e) => update(key, { firstNames: e.target.value })} />
                     </Field>
-                    {natural && (
+                    {natural ? (
                       <Field label="Apellidos">
                         <input className={inputCls} value={b.lastNames} autoCapitalize="characters" autoComplete="off"
                           onChange={(e) => update(key, { lastNames: e.target.value })} />
+                      </Field>
+                    ) : (
+                      <Field label="Cédula representante legal (opcional)">
+                        <input className={inputCls} value={b.identificationRepLegal ?? ''} inputMode="numeric" autoComplete="off"
+                          placeholder="Ej: 1019234567"
+                          onChange={(e) => update(key, { identificationRepLegal: e.target.value })} />
                       </Field>
                     )}
                   </div>

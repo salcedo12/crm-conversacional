@@ -53,7 +53,7 @@ export const docublockWebhook = onRequest(
     }
     logger.info('[DocuBlock Webhook] Firma HMAC verificada', { matchedFormat: check.matchedFormat });
 
-    const event = parseDocuBlockWebhookEvent(req.body);
+    const event = parseDocuBlockWebhookEvent(req.body, req.get('x-docublock-event'));
     if (!event) {
       res.status(400).json({ ok: false, error: 'invalid payload' });
       return;

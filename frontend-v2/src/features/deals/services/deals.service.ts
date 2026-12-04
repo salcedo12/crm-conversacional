@@ -26,6 +26,8 @@ export interface ClientInput {
   personKind:           PersonKind;
   firstNames:           string;
   lastNames:            string;
+  businessName?:        string;
+  identificationRepLegal?: string;
   birthDate?:           string;   // 'YYYY-MM-DD'
   maritalStatus?:       MaritalStatus;
   gender?:              Gender;
@@ -672,23 +674,31 @@ export async function markDealSignatureCancelled(
 }
 
 const _generate = httpsCallable<
-  { companyId: string; dealId: string; kind: DealDocumentKind },
-  { kind: DealDocumentKind; version: number; fileName: string; snapshotHash: string }
->(functions, 'generateDealDocument');
+  { companyId: string; dealId: string; kind: DealDocumentKind; withPdf?: boolean },
+  { kind: DealDocumentKind; version: number; fileName: string; snapshotHash: string; pdfBase64?: string; pdfFileName?: string }
+>(functions, 'generateDealDocument', { timeout: 120_000 });
 const _download = httpsCallable<
   { companyId: string; dealId: string; kind: DealDocumentKind; version: number; format?: 'docx' | 'pdf' | 'signed' },
   { fileName: string; mimeType: string; base64: string }
 >(functions, 'downloadDealDocument', { timeout: 120_000 });
 
-export async function generateDealDocument(companyId: string, dealId: string, kind: DealDocumentKind) {
-  return (await _generate({ companyId, dealId, kind })).data;
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: mimeType });
+}
+
+export async function generateDealDocument(companyId: string, dealId: string, kind: DealDocumentKind, withPdf = false) {
+  const data = (await _generate({ companyId, dealId, kind, withPdf })).data;
+  const pdf = data.pdfBase64
+    ? { fileName: data.pdfFileName || data.fileName.replace(/\.docx$/, '.pdf'), blob: base64ToBlob(data.pdfBase64, 'application/pdf') }
+    : undefined;
+  return { ...data, pdf };
 }
 
 /** El documento generado como PDF (convertido en nuestro servidor) para verlo tal como se imprime. */
 export async function fetchDealDocumentPdf(companyId: string, dealId: string, kind: DealDocumentKind, version: number, signed = false): Promise<{ fileName: string; blob: Blob }> {
   const { fileName, mimeType, base64 } = (await _download({ companyId, dealId, kind, version, format: signed ? 'signed' : 'pdf' })).data;
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  return { fileName, blob: new Blob([bytes], { type: mimeType }) };
+  return { fileName, blob: base64ToBlob(base64, mimeType) };
 }
 
 export function saveDealDocument(fileName: string, blob: Blob): void {

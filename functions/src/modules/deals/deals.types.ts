@@ -24,6 +24,8 @@ export interface ClientProfile {
   personKind:           PersonKind;
   firstNames:           string;
   lastNames:            string;
+  businessName?:        string;
+  identificationRepLegal?: string;
   birthDate?:           string;   // 'YYYY-MM-DD'
   maritalStatus?:       MaritalStatus;
   gender?:              Gender;

@@ -1,8 +1,6 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { db } from '../../lib/admin';
 import { logger } from '../../utils/logger';
-import { postLeadSmartHomeBitacora } from '../smarthome/smarthomeEvents.service';
-import type { Lead } from '../leads/leads.types';
 
 export type DealActivityEvent =
   | 'created'
@@ -87,10 +85,9 @@ export function dealActivityDoc(input: DealActivityInput) {
 }
 
 /**
- * Sincroniza un evento del módulo Negocios con:
- * 1) La ficha del lead (`bitacoras`, `metadata.smarthomeBitacoras`, últimos seguimientos)
- *    para que "Línea de Tiempo de Gestiones" y "Falta Seguimiento" estén al día.
- * 2) La bitácora de SmartHome (best-effort, no bloquea el flujo del CRM).
+ * Sincroniza un evento del módulo Negocios con la ficha del lead
+ * (`bitacoras`, `metadata.smarthomeBitacoras`, últimos seguimientos)
+ * para que "Línea de Tiempo de Gestiones" y "Falta Seguimiento" estén al día.
  */
 export async function syncDealActivityToLeadAndSmartHome(input: DealActivityInput): Promise<void> {
   if (!input.companyId || !input.leadId) return;
@@ -145,17 +142,6 @@ export async function syncDealActivityToLeadAndSmartHome(input: DealActivityInpu
     };
 
     await lRef.update(leadPatch);
-
-    if (input.syncToSmartHome !== false) {
-      const leadObj: Lead = { ...(leadData as Lead), id: input.leadId, companyId: input.companyId };
-      await postLeadSmartHomeBitacora(leadObj, `[CRM · ${actionLabel}] ${description}`).catch((err) => {
-        logger.warn('[DealAudit] No se pudo sincronizar bitácora a SmartHome', {
-          dealId: input.dealId,
-          leadId: input.leadId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
   } catch (err) {
     logger.warn('[DealAudit] No se pudo sincronizar evento del negocio a la ficha del lead', {
       dealId: input.dealId,

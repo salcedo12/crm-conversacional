@@ -265,9 +265,9 @@ export function DealDetailPage() {
     setGeneratingDoc(kind);
     setError(null);
     try {
-      const res = await generateDealDocument(companyId, deal.id, kind);
-      await handleRefresh();
-      const pdf = await fetchDealDocumentPdf(companyId, deal.id, kind, res.version);
+      const res = await generateDealDocument(companyId, deal.id, kind, true);
+      const pdfPromise = res.pdf ? Promise.resolve(res.pdf) : fetchDealDocumentPdf(companyId, deal.id, kind, res.version);
+      const [, pdf] = await Promise.all([handleRefresh(), pdfPromise]);
       setPreview({
         title: `${kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v${res.version}`,
         kind,
@@ -1189,7 +1189,7 @@ export function DealDetailPage() {
                         className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-500 transition disabled:opacity-50"
                       >
                         {generatingDoc === 'preventa' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                        {hasPreventa ? 'Generar preventa de nuevo' : 'Generar preventa'}
+                        {generatingDoc === 'preventa' ? 'Generando preventa y PDF…' : hasPreventa ? 'Generar preventa de nuevo' : 'Generar preventa'}
                       </button>
                       {hasPreventa ? (
                         <button
@@ -1199,7 +1199,7 @@ export function DealDetailPage() {
                           className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition disabled:opacity-50"
                         >
                           {generatingDoc === 'promesa' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-                          Generar promesa
+                          {generatingDoc === 'promesa' ? 'Generando promesa y PDF…' : 'Generar promesa'}
                         </button>
                       ) : (
                         <div className="flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-500 text-center">

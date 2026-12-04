@@ -4,6 +4,7 @@ import {
   buyerEndorsement,
   documentProgress,
   localCellphone,
+  mergeSignerProgress,
   missingSignerData,
   userEndorsement,
   userRoleName,
@@ -118,4 +119,43 @@ test('país: DocuBlock lo pide como abreviatura ("CO")', async () => {
   expect(countryCode('españa', countries)).toBe('ES');
   expect(countryCode(undefined, countries)).toBe('CO');
   expect(countryCode('Narnia', countries)).toBe('CO');
+});
+
+test('persona jurídica: envía businessName e identificationRepLegal sin exigir apellidos', () => {
+  const empresa: ClientProfile = {
+    id: 'NIT-900123456-7',
+    companyId: 'co',
+    personKind: 'juridica',
+    firstNames: 'INVERSIONES ABC S.A.S',
+    lastNames: '',
+    identificationRepLegal: '1019234567',
+    residenceCity: 'Ibagué',
+    address: 'Cra 5 # 10-20',
+    identificationKind: 'NIT',
+    identificationNumber: '900123456-7',
+    expeditionCity: 'Ibagué',
+    expeditionDate: '2015-06-01',
+    mobile: '+573001112233',
+    email: 'gerencia@abc.com',
+    leadIds: [],
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  };
+  const e = buyerEndorsement(empresa, { typeSign: 'PROMITENTE COMPRADOR', iteration: 1, principal: true, requirePhoto: false });
+  expect(e).toMatchObject({
+    kindPerson: 'Persona Juridica',
+    businessName: 'INVERSIONES ABC S.A.S',
+    identificationRepLegal: '1019234567',
+    identificationKind: 'NIT',
+    identification: '900123456-7',
+  });
+  expect(missingSignerData(e)).toEqual([]);
+});
+
+test('mergeSignerProgress conserva docublockSignerId al crear o sincronizar', () => {
+  const merged = mergeSignerProgress(
+    [{ source: 'buyer', refId: 'c1', name: 'Ana María', email: 'ana@correo.com', typeSign: 'PROMITENTE COMPRADOR', iteration: 1, signed: false }],
+    [{ endorsementId: 'signer-abc', name: 'Ana María', email: 'otro@correo.com', typeSign: 'PROMITENTE COMPRADOR', order: 1, signed: false }],
+  );
+  expect(merged[0]).toMatchObject({ docublockSignerId: 'signer-abc', signed: false });
 });

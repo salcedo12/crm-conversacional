@@ -15,6 +15,8 @@ export const ClientInputSchema = z.object({
   personKind:           z.enum(['natural', 'juridica']),
   firstNames:           z.string().trim().min(1).max(120),
   lastNames:            z.string().trim().max(120).default(''),
+  businessName:         z.string().trim().max(150).optional(),
+  identificationRepLegal: z.string().trim().max(30).optional(),
   birthDate:            civilDate.optional(),
   maritalStatus:        z.enum(['soltero', 'casado', 'union_libre', 'divorciado', 'viudo', 'separado']).optional(),
   gender:               z.enum(['masculino', 'femenino', 'otro']).optional(),
