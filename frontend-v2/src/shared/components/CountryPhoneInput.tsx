@@ -93,8 +93,14 @@ export function CountryPhoneInput({
 
   const handleSelectCountry = (opt: CountryPrefixOption) => {
     onCountryChange(opt.iso);
-    // Ajustar longitud máxima si el nuevo país permite menos dígitos
-    const clean = phone.replace(/\D/g, '').slice(0, opt.maxDigits);
+    // Ajustar longitud máxima si el nuevo país permite menos dígitos,
+    // o remover el indicativo del país si estaba pegado al inicio del número
+    let clean = phone.replace(/\D/g, '');
+    const prefixDigits = opt.code.replace(/\D/g, '');
+    if (clean.startsWith(prefixDigits) && clean.length > opt.maxDigits) {
+      clean = clean.slice(prefixDigits.length);
+    }
+    clean = clean.slice(0, opt.maxDigits);
     if (clean !== phone) onPhoneChange(clean);
     setOpen(false);
   };
@@ -135,10 +141,10 @@ export function CountryPhoneInput({
           <ChevronDown size={13} className="text-zinc-400 shrink-0" />
         </button>
 
-        {/* Input numérico estricto del teléfono local */}
+        {/* Input numérico del teléfono local (inputMode="tel" permite el teclado con + en móviles) */}
         <input
           type="tel"
-          inputMode="numeric"
+          inputMode="tel"
           required={required}
           value={phone}
           onChange={(e) => handleInput(e.target.value)}

@@ -77,7 +77,12 @@ export function CountryPhoneInput({
 
   const handleSelectCountry = (opt: CountryPrefixOption) => {
     onCountryChange(opt.iso);
-    const clean = phone.replace(/\D/g, '').slice(0, opt.maxDigits);
+    let clean = phone.replace(/\D/g, '');
+    const prefixDigits = opt.code.replace(/\D/g, '');
+    if (clean.startsWith(prefixDigits) && clean.length > opt.maxDigits) {
+      clean = clean.slice(prefixDigits.length);
+    }
+    clean = clean.slice(0, opt.maxDigits);
     if (clean !== phone) onPhoneChange(clean);
     setOpen(false);
   };

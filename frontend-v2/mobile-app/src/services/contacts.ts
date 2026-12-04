@@ -68,27 +68,47 @@ export function detectCountryFromInput(
   const trimmed = rawInput.trim();
   const currentOpt = getCountryByIso(currentIso);
 
-  if (!trimmed.startsWith('+') && !trimmed.startsWith('00')) {
-    return {
-      iso: currentOpt.iso,
-      localDigits: rawInput.replace(/\D/g, '').slice(0, currentOpt.maxDigits + 3),
-    };
+  if (trimmed === '+') {
+    return { iso: currentOpt.iso, localDigits: '+' };
   }
 
-  const normalizedPlus = trimmed.startsWith('00') ? `+${trimmed.slice(2).trim()}` : trimmed;
-  const digitsWithPlus = `+${normalizedPlus.replace(/\D/g, '')}`;
+  const hasExplicitPrefix = trimmed.startsWith('+') || trimmed.startsWith('00');
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  const digitsWithPlus = hasExplicitPrefix
+    ? `+${trimmed.startsWith('00') ? digitsOnly.slice(2) : digitsOnly}`
+    : '';
+
   const sorted = [...COUNTRY_PREFIX_OPTIONS].sort((a, b) => b.code.length - a.code.length);
 
-  for (const opt of sorted) {
-    if (digitsWithPlus.startsWith(opt.code) && digitsWithPlus.length > opt.code.length + 4) {
-      const restDigits = digitsWithPlus.slice(opt.code.length).slice(0, opt.maxDigits);
-      return { iso: opt.iso, localDigits: restDigits };
+  if (hasExplicitPrefix && digitsWithPlus) {
+    for (const opt of sorted) {
+      if (digitsWithPlus.startsWith(opt.code)) {
+        const restDigits = digitsWithPlus.slice(opt.code.length).slice(0, opt.maxDigits);
+        return { iso: opt.iso, localDigits: restDigits };
+      }
+    }
+  }
+
+  if (digitsOnly.length > 0) {
+    const exceedsCurrent = digitsOnly.length > currentOpt.maxDigits;
+    const isNanpCandidate = digitsOnly.startsWith('1') && digitsOnly.length === 11;
+
+    if (exceedsCurrent || isNanpCandidate) {
+      for (const opt of sorted) {
+        const codeDigits = opt.code.replace(/\D/g, '');
+        if (digitsOnly.startsWith(codeDigits)) {
+          const rest = digitsOnly.slice(codeDigits.length);
+          if (rest.length >= opt.minDigits && rest.length <= opt.maxDigits) {
+            return { iso: opt.iso, localDigits: rest };
+          }
+        }
+      }
     }
   }
 
   return {
     iso: currentOpt.iso,
-    localDigits: rawInput.replace(/\D/g, '').slice(0, currentOpt.maxDigits),
+    localDigits: digitsOnly.slice(0, currentOpt.maxDigits + 3),
   };
 }
 

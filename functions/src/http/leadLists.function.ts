@@ -339,13 +339,14 @@ export const requestLeadTransfer = onCall(
       if (!normalized) throw new HttpsError('invalid-argument', 'Número de teléfono inválido.');
       const isColombianNumber = normalized.phone.startsWith('+57');
       const tail = normalized.phone.slice(-10);
-      const [byNorm, byTail] = await Promise.all([
+      const [byNorm, byPhone, byTail] = await Promise.all([
         leadCollection(companyId).where('normalizedPhone', '==', normalized.normalizedPhone).limit(1).get(),
+        leadCollection(companyId).where('phone', '==', normalized.phone).limit(1).get(),
         isColombianNumber
           ? leadCollection(companyId).where('phoneTail', '==', tail).limit(1).get()
           : Promise.resolve({ empty: true, docs: [] } as unknown as FirebaseFirestore.QuerySnapshot),
       ]);
-      targetDoc = !byNorm.empty ? byNorm.docs[0] : (!byTail.empty ? byTail.docs[0] : null);
+      targetDoc = !byNorm.empty ? byNorm.docs[0] : (!byPhone.empty ? byPhone.docs[0] : (!byTail.empty ? byTail.docs[0] : null));
     }
 
     if (!targetDoc || !targetDoc.exists) {
