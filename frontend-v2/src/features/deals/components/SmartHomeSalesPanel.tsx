@@ -39,6 +39,33 @@ function syncLabel(value: number | null) {
   return value ? new Date(value).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : 'Nunca';
 }
 
+const MONTH_NAMES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+function saleTimestamp(sale: SmartHomeSale): number {
+  const raw = sale.closeDate || sale.createdDate;
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function saleMonthKey(sale: SmartHomeSale): string {
+  const raw = sale.closeDate || sale.createdDate;
+  if (!raw) return 'sin-fecha';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return 'sin-fecha';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthLabel(key: string): string {
+  if (key === 'sin-fecha') return 'Sin fecha';
+  const [year, month] = key.split('-');
+  const name = MONTH_NAMES_ES[Number(month) - 1];
+  return name ? `${name} ${year}` : key;
+}
+
 export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, companyId, isAdmin, lastSyncAt, syncing, onSync, onChanged }: {
   sales: SmartHomeSale[];
   /** Lotes que la disponibilidad da por vendidos y SmartHome no. */
@@ -52,6 +79,7 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   onChanged: (sale: SmartHomeSale) => void;
 }) {
   const [search, setSearch] = useState('');
+  const [month, setMonth] = useState('all');
   const [sector, setSector] = useState('all');
   const [advisor, setAdvisor] = useState('all');
   const [showIgnored, setShowIgnored] = useState(false);
@@ -61,20 +89,38 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const visible = useMemo(() => sales.filter((sale) => showIgnored || !sale.ignored), [sales, showIgnored]);
+  const monthOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sale of visible) {
+      const key = saleMonthKey(sale);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => {
+      if (a === 'sin-fecha') return 1;
+      if (b === 'sin-fecha') return -1;
+      return b.localeCompare(a);
+    });
+  }, [visible]);
+  const activeMonth = month === 'all' || monthOptions.some(([key]) => key === month) ? month : 'all';
   const sectors = useMemo(() => Array.from(new Set(visible.map((sale) => sale.sector))).sort((a, b) => a.localeCompare(b, 'es')), [visible]);
   const advisors = useMemo(() => Array.from(new Set(visible.map((sale) => sale.advisorName || 'Sin asesor'))).sort((a, b) => a.localeCompare(b, 'es')), [visible]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return visible
+      .filter((sale) => activeMonth === 'all' || saleMonthKey(sale) === activeMonth)
       .filter((sale) => sector === 'all' || sale.sector === sector)
       .filter((sale) => advisor === 'all' || (sale.advisorName || 'Sin asesor') === advisor)
       .filter((sale) => filesFilter === 'all' || (filesFilter === 'with') === (sale.files.length > 0))
       .filter((sale) => inventoryFilter === 'all' || sale.inventoryMatch === inventoryFilter)
       .filter((sale) => !q || [sale.buyerName, sale.identificationNumber, sale.mobileNumber, sale.lotNumber, sale.lotName, sale.sector, sale.advisorName]
         .some((value) => String(value ?? '').toLowerCase().includes(q)))
-      .sort((a, b) => a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true }));
-  }, [visible, search, sector, advisor, filesFilter, inventoryFilter]);
+      .sort((a, b) => (
+        activeMonth !== 'all'
+          ? saleTimestamp(b) - saleTimestamp(a) || a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true })
+          : a.sector.localeCompare(b.sector, 'es') || a.lotNumber.localeCompare(b.lotNumber, 'es', { numeric: true })
+      ));
+  }, [visible, activeMonth, search, sector, advisor, filesFilter, inventoryFilter]);
   const withoutFiles = visible.filter((sale) => !sale.ignored && !sale.files.length).length;
   const mismatches = visible.filter((sale) => !sale.ignored && sale.inventoryMatch === 'mismatch').length;
   const missingInInventory = visible.filter((sale) => !sale.ignored && sale.inventoryMatch === 'missing').length;
@@ -132,6 +178,17 @@ export function SmartHomeSalesPanel({ sales, inventoryOnly, inventoryCheckedAt, 
           <Search size={15} className="absolute left-3 top-2.5 text-zinc-500" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar comprador, cédula, celular o lote" className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-xs text-zinc-100 outline-none focus:border-emerald-500/60" />
         </label>
+        {monthOptions.length > 0 && (
+          <label className="relative">
+            <CalendarDays size={14} className="pointer-events-none absolute left-3 top-2.5 text-zinc-500" />
+            <select value={activeMonth} onChange={(e) => setMonth(e.target.value)} className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 pl-8 pr-8 text-xs text-zinc-300 outline-none">
+              <option value="all">Todos los meses ({visible.length})</option>
+              {monthOptions.map(([key, count]) => (
+                <option key={key} value={key}>{formatMonthLabel(key)} ({count})</option>
+              ))}
+            </select>
+          </label>
+        )}
         {sectors.length > 1 && (
           <label className="relative">
             <Filter size={14} className="absolute left-3 top-2.5 text-zinc-500" />

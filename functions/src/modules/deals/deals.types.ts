@@ -259,6 +259,14 @@ export interface PlanTotals {
   earnestMoney:  number;
 }
 
+export interface DealBenefitExemption {
+  waived:        boolean;
+  reason?:       string;
+  updatedAt:     Timestamp;
+  updatedBy:     string;
+  updatedByName: string;
+}
+
 export interface Deal {
   id:          string;
   companyId:   string;
@@ -272,6 +280,7 @@ export interface Deal {
   planTotals?: PlanTotals;
   draftPlan?:  Omit<PaymentPlan, 'specialTerm'> | null;
   planApproval?: DealPlanApproval | null;
+  benefitExemption?: DealBenefitExemption | null;
   documents:   DealDocument[];
   extraSignatures?: ExtraSignatureDocument[];
   attachments?: DealAttachment[];

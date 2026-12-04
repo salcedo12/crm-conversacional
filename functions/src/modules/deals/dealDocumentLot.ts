@@ -13,7 +13,7 @@ import type { Deal, DealAttachment, DealDocument, DocumentLot } from './deals.ty
  * para generar la promesa ni para enviar a firma.
  */
 
-export { isCurrentDocument, latestCurrentDocument, lotLabel, lotSnapshot, sameLot, supersedeForLotChange } from './dealDocumentLot.logic';
+export { isCurrentDocument, latestCurrentDocument, lotLabel, lotSnapshot, sameLot, supersedeForLotChange, supersedeUnsignedDrafts } from './dealDocumentLot.logic';
 import { lotLabel, sameLot } from './dealDocumentLot.logic';
 
 /** Lote leído de los datos (JSON) con que se generó un documento. */

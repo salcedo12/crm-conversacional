@@ -62,3 +62,26 @@ export function supersedeForLotChange(
   });
   return { documents: updated, superseded };
 }
+
+/**
+ * Al editar compradores o plan de pagos: los documentos vigentes que todavía NO han sido
+ * firmados ni están en curso de firma en DocuBlock quedan vencidos (`superseded`) para
+ * evitar generar una Promesa o enviar a firma desde una Preventa con datos viejos.
+ */
+export function supersedeUnsignedDrafts(
+  documents: DealDocument[],
+  reason: string,
+  now: Timestamp,
+): { documents: DealDocument[]; superseded: DealDocument[] } {
+  const superseded: DealDocument[] = [];
+  const updated = documents.map((doc) => {
+    if (doc.superseded) return doc;
+    if (doc.signatureStatus === 'firmado' || doc.signatureStatus === 'en_firma' || doc.signatureStatus === 'firmado_parcial') {
+      return doc;
+    }
+    const out: DealDocument = { ...doc, superseded: { at: now, reason } };
+    superseded.push(out);
+    return out;
+  });
+  return { documents: updated, superseded };
+}

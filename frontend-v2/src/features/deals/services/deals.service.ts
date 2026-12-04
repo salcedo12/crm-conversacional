@@ -102,6 +102,7 @@ export interface DealSummary {
   documents?:       DealDocumentInfo[];
   extraSignatures?: ExtraSignatureDocInfo[];
   attachments?:     DealAttachment[];
+  benefitExemption?: DealBenefitExemption | null;
   cancelReason?: string;
   createdAt:     number | null;
   updatedAt:     number | null;
@@ -119,6 +120,14 @@ export interface DocumentLot {
   lotNumber: string;
   lotCode?: string;
   inventoryLotId?: string;
+}
+
+export interface DealBenefitExemption {
+  waived:        boolean;
+  reason?:       string;
+  updatedAt:     number | null;
+  updatedBy:     string;
+  updatedByName: string;
 }
 
 export interface DealAttachment {
@@ -275,7 +284,7 @@ const _uploadAttachment = httpsCallable<{
   paymentAmount?: number;
   paymentDate?: string;
   note?: string;
-}, { attachment: DealAttachment }>(functions, 'uploadDealAttachment');
+}, { attachment: DealAttachment }>(functions, 'uploadDealAttachment', { timeout: 120_000 });
 const _downloadAttachment = httpsCallable<
   { companyId: string; dealId: string; attachmentId: string },
   { fileName: string; contentType: string; base64: string }
@@ -740,6 +749,20 @@ const _reassignAdvisor = httpsCallable<{ companyId: string; dealId: string; advi
 
 export async function reassignDealAdvisor(companyId: string, dealId: string, advisorId: string): Promise<{ ok: true; advisorName: string }> {
   return (await _reassignAdvisor({ companyId, dealId, advisorId })).data;
+}
+
+const _setBenefitExemption = httpsCallable<
+  { companyId: string; dealId: string; waived: boolean; reason?: string },
+  { benefitExemption: DealBenefitExemption | null }
+>(functions, 'setDealBenefitExemption');
+
+export async function setDealBenefitExemption(
+  companyId: string,
+  dealId: string,
+  waived: boolean,
+  reason?: string,
+): Promise<DealBenefitExemption | null> {
+  return (await _setBenefitExemption({ companyId, dealId, waived, ...(reason?.trim() ? { reason: reason.trim() } : {}) })).data.benefitExemption;
 }
 
 export interface DocuBlockCountry { name: string; cities: string[] }

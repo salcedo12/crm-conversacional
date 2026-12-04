@@ -280,3 +280,86 @@ export function referralName(referredBy: string | null | undefined): string {
   const key = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
   return NO_REFERRAL.has(key) ? '' : text;
 }
+
+export interface SeparationQuotaProgress {
+  index: number;
+  amount: number;
+  date: string;
+  paidToward: number;
+  remainingForQuota: number;
+  cumulativeRequired: number;
+  status: 'covered' | 'partial' | 'pending';
+}
+
+export interface SeparationProgress {
+  installments: SeparationQuotaProgress[];
+  requiredTotal: number;
+  paidTotal: number;
+  proofCount: number;
+  remainingTotal: number;
+  overpaidTotal: number;
+  complete: boolean;
+}
+
+/** Extrae cronológicamente las cuotas de separación del plan (simple o específico). */
+export function getSeparationInstallments(plan: {
+  rows?: PlanRow[];
+  simple?: SimpleInputs;
+} | null | undefined): Array<{ amount: number; date: string }> {
+  if (!plan) return [];
+  const fromRows = expandRows(plan.rows ?? [])
+    .filter((row) => row.kind === 'separacion' && row.amount > 0 && row.date)
+    .map((row) => ({ amount: row.amount, date: row.date }));
+  if (fromRows.length > 0) return fromRows;
+
+  return [...(plan.simple?.separationPayments ?? [])]
+    .filter((p) => p.amount > 0 && isValidDate(p.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Asigna el total abonado en orden cronológico sobre las cuotas de separación pactadas,
+ * permitiendo abonos parciales, pagos adelantados o en diferente número de recibos.
+ */
+export function computeSeparationProgress(
+  plan: { rows?: PlanRow[]; simple?: SimpleInputs } | null | undefined,
+  paidTotal: number,
+  proofCount: number,
+): SeparationProgress {
+  const scheduled = getSeparationInstallments(plan);
+  let pool = Math.max(0, paidTotal);
+  let cumulativeRequired = 0;
+
+  const installments: SeparationQuotaProgress[] = scheduled.map((item, idx) => {
+    cumulativeRequired += item.amount;
+    const paidToward = Math.min(item.amount, pool);
+    pool = Math.max(0, pool - paidToward);
+    const remainingForQuota = Math.max(0, item.amount - paidToward);
+    const status: SeparationQuotaProgress['status'] =
+      remainingForQuota === 0 ? 'covered' : paidToward > 0 ? 'partial' : 'pending';
+
+    return {
+      index: idx + 1,
+      amount: item.amount,
+      date: item.date,
+      paidToward,
+      remainingForQuota,
+      cumulativeRequired,
+      status,
+    };
+  });
+
+  const requiredTotal = scheduled.reduce((sum, item) => sum + item.amount, 0) || (plan?.simple?.separationTotal ?? 0);
+  const remainingTotal = Math.max(0, requiredTotal - paidTotal);
+  const overpaidTotal = Math.max(0, paidTotal - requiredTotal);
+
+  return {
+    installments,
+    requiredTotal,
+    paidTotal,
+    proofCount,
+    remainingTotal,
+    overpaidTotal,
+    complete: requiredTotal === 0 || paidTotal >= requiredTotal,
+  };
+}

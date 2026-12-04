@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Ban, Calculator, ExternalLink, Loader2, Plus, UserRound, Users } from 'lucide-react';
+import { AlertTriangle, Ban, Calculator, ExternalLink, Loader2, Paperclip, Plus, UserRound, Users } from 'lucide-react';
 import type { Lead } from '@/features/inbox/types';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole, isViewerRole } from '@/features/auth/types';
@@ -11,7 +11,8 @@ import { DealLotSection } from './DealLotSection';
 import { DealPlanModal } from './DealPlanModal';
 import { DealDocumentsSection } from './DealDocumentsSection';
 import { dealActionCls } from './DealSheet';
-import { formatPesos, summarizePlan } from '../utils/paymentPlan';
+import { computeSeparationProgress, formatPesos, summarizePlan } from '../utils/paymentPlan';
+import { isAttachmentFromOtherLot } from '../utils/documentLot';
 import {
   cancelDeal,
   canEditDealBuyers,
@@ -247,37 +248,48 @@ export function LeadDealsPanel({
     </div>
   );
 
+  const infoNoticeBlock = infoNotice && (() => {
+    const recentDeal = lastCreatedDealId ? deals.find((d) => d.id === lastCreatedDealId) : undefined;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+        <span>{infoNotice}</span>
+        {recentDeal && (
+          <div className="flex items-center gap-2 shrink-0">
+            {!recentDeal.lot && (
+              <button
+                type="button"
+                onClick={() => setPickingLot(recentDeal)}
+                className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+              >
+                Escoger lote
+              </button>
+            )}
+            {recentDeal.plan && (
+              <button
+                type="button"
+                onClick={() => navigate(`/dashboard/deals/${recentDeal.id}?tab=soportes`)}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <Paperclip size={11} /> Soportes
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate(`/dashboard/deals/${recentDeal.id}`)}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/15"
+            >
+              <ExternalLink size={11} /> Ver ficha
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  })();
+
   return (
     <div className="space-y-2.5">
       {compactExisting && createBlock}
-      {infoNotice && (() => {
-        const recentDeal = lastCreatedDealId ? deals.find((d) => d.id === lastCreatedDealId) : undefined;
-        return (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-            <span>{infoNotice}</span>
-            {recentDeal && (
-              <div className="flex items-center gap-2 shrink-0">
-                {!recentDeal.lot && (
-                  <button
-                    type="button"
-                    onClick={() => setPickingLot(recentDeal)}
-                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
-                  >
-                    Escoger lote
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigate(`/dashboard/deals/${recentDeal.id}`)}
-                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/15"
-                >
-                  <ExternalLink size={11} /> Ver ficha
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {compactExisting && infoNoticeBlock}
       {error && <p className="rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
 
       {loading ? (
@@ -435,7 +447,12 @@ export function LeadDealsPanel({
                 />
               )}
               {deal.status !== 'anulado' && deal.lot && (
-                <DealPlanLine deal={deal} editable={editable} onEdit={() => setPlanning(deal)} />
+                <DealPlanLine
+                  deal={deal}
+                  editable={editable}
+                  onEdit={() => setPlanning(deal)}
+                  onOpenSupports={() => navigate(`/dashboard/deals/${deal.id}?tab=soportes`)}
+                />
               )}
               {deal.status !== 'anulado' && (
                 <DealDocumentsSection companyId={companyId} deal={deal} onChanged={() => void load()} />
@@ -497,7 +514,7 @@ export function LeadDealsPanel({
       )}
 
       {!compactExisting && createBlock}
-      {!compactExisting && infoNotice && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">{infoNotice}</p>}
+      {!compactExisting && infoNoticeBlock}
       {!compactExisting && error && <p className="rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
 
       {planning && (
@@ -505,7 +522,13 @@ export function LeadDealsPanel({
           companyId={companyId}
           deal={planning}
           onClose={() => setPlanning(null)}
-          onSaved={() => { setPlanning(null); void load(); }}
+          onSaved={async () => {
+            const savedId = planning.id;
+            setPlanning(null);
+            setLastCreatedDealId(savedId);
+            setInfoNotice('Plan de pagos guardado. Ya puedes cargar los soportes de separación.');
+            await load();
+          }}
         />
       )}
 
@@ -538,12 +561,18 @@ export function LeadDealsPanel({
           deal={pickingLot}
           projectHint={projectHint || lead.projectInterest?.[0]}
           onClose={() => setPickingLot(null)}
-          onReserved={() => {
+          onReserved={async () => {
             const reservedId = pickingLot.id;
             setPickingLot(null);
             setLastCreatedDealId(reservedId);
-            setInfoNotice('Lote apartado correctamente. Puedes armar el plan o abrir la ficha del negocio.');
-            void load();
+            const list = await load();
+            const refreshed = list.find((d) => d.id === reservedId);
+            if (refreshed && (!refreshed.plan || refreshed.plan.lotId !== refreshed.lot?.inventoryLotId)) {
+              setInfoNotice('Lote apartado. Define ahora cómo y cuándo se pagará la separación.');
+              setPlanning(refreshed);
+            } else {
+              setInfoNotice('Lote apartado correctamente. Puedes armar el plan o abrir la ficha del negocio.');
+            }
           }}
         />
       )}
@@ -552,22 +581,52 @@ export function LeadDealsPanel({
 }
 
 /** Resumen del plan dentro de la tarjeta del negocio. */
-function DealPlanLine({ deal, editable, onEdit }: { deal: DealSummary; editable: boolean; onEdit: () => void }) {
+function DealPlanLine({
+  deal,
+  editable,
+  onEdit,
+  onOpenSupports,
+}: {
+  deal: DealSummary;
+  editable: boolean;
+  onEdit: () => void;
+  onOpenSupports: () => void;
+}) {
   const plan = deal.plan;
   const stale = !!plan && plan.lotId !== deal.lot?.inventoryLotId;
   const total = plan ? summarizePlan(plan).installmentsTotal : 0;
+  const sepPaid = (deal.attachments ?? [])
+    .filter((a) => a.category === 'separation_payment' && !isAttachmentFromOtherLot(a, deal))
+    .reduce((sum, a) => sum + (a.paymentAmount ?? 0), 0);
+  const sepProgress = plan && !stale ? computeSeparationProgress(plan, sepPaid, 0) : null;
+
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
       {plan && !stale ? (
-        <p className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
           <Calculator size={12} className="text-emerald-400" />
-          Plan: {formatPesos(total)}{plan.termMonths ? ` · ${plan.termMonths} meses` : ' · de contado'}
+          <span>Plan: {formatPesos(total)}{plan.termMonths ? ` · ${plan.termMonths} meses` : ' · de contado'}</span>
           {plan.specialTerm && (
             <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-300" title={plan.specialTerm.approvedBy ? `Aprobado por ${plan.specialTerm.approvedBy}` : undefined}>
               Especial
             </span>
           )}
-        </p>
+          {sepProgress && sepProgress.requiredTotal > 0 && (
+            <button
+              type="button"
+              onClick={onOpenSupports}
+              className={`rounded-full border px-1.5 py-px text-[10px] font-semibold transition ${
+                sepProgress.complete
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+              }`}
+            >
+              {sepProgress.complete
+                ? `Separación ${formatPesos(sepProgress.paidTotal)}`
+                : `Sep. ${formatPesos(sepProgress.paidTotal)}/${formatPesos(sepProgress.requiredTotal)}`}
+            </button>
+          )}
+        </div>
       ) : stale ? (
         <p className="flex items-center gap-1 text-[11px] text-amber-300"><AlertTriangle size={11} /> El plan era para otro lote; revísalo.</p>
       ) : (

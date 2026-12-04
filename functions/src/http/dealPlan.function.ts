@@ -9,6 +9,7 @@ import { dealActivityDoc, dealActivityRef, money as formatMoney, syncDealActivit
 import { parseCivilDate } from '../modules/deals/civilDate';
 import { computeEarnestMoney, summarizePlan, termIssue } from '../modules/deals/paymentPlan';
 import { getProjectLegalProfile } from '../modules/deals/legalProfiles';
+import { supersedeUnsignedDrafts } from '../modules/deals/dealDocumentLot';
 import type { PaymentPlan } from '../modules/deals/deals.types';
 import { loadPriceList, priceOptionsFor } from '../modules/pricing/priceList';
 
@@ -131,9 +132,15 @@ export const saveDealPlan = onCall({ region: 'us-central1', timeoutSeconds: 30 }
   const status = draftStatusFor({ ...deal, plan });
   const now = Timestamp.now();
   const actor = await userDisplayName(data.companyId, ctx.uid);
+  const { documents: nextDocuments, superseded: supersededDocs } = supersedeUnsignedDrafts(
+    deal.documents ?? [],
+    'Actualización del plan de negocio',
+    now,
+  );
   const batch = db.batch();
   batch.update(ref, {
     plan,
+    ...(supersededDocs.length ? { documents: nextDocuments } : {}),
     ...(!plan.specialTerm ? { planApproval: null, draftPlan: null } : { draftPlan: null }),
     planTotals: {
       totalLand: summary.totalLand,
@@ -155,6 +162,7 @@ export const saveDealPlan = onCall({ region: 'us-central1', timeoutSeconds: 30 }
       : 'Plan de negocio guardado';
   const planLines = [
     ...(editingAfterDraft ? [`Negocio en estado "${deal.status}": regenerar preventa/promesa y reenviar a firma si aplica.`] : []),
+    ...(supersededDocs.length ? [`Borradores sin firmar marcados como vencidos (${supersededDocs.length}): vuelve a generar el contrato antes de firmar.`] : []),
     `Valor del terreno: ${formatMoney(plan.landValue)} · Plazo: ${plan.termMonths} meses`
       + (plan.specialTerm ? ` (especial${plan.specialTerm.approvedBy ? `, aprobado por ${plan.specialTerm.approvedBy}` : ''})` : ''),
     `Separación: ${formatMoney(summary.separationTotal)} · Ordinarias: ${formatMoney(summary.ordinaryTotal)} · Extraordinarias: ${formatMoney(summary.extraordinaryTotal)}`,

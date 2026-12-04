@@ -16,7 +16,7 @@ import {
   type DealSummary,
 } from '../services/deals.service';
 import { isAttachmentFromOtherLot } from '../utils/documentLot';
-import { referralName } from '../utils/paymentPlan';
+import { computeSeparationProgress, referralName } from '../utils/paymentPlan';
 import { listSmartHomeSales, syncSmartHomeSalesNow, type InventoryOnlySale, type SmartHomeSale } from '../services/smarthomeSales.service';
 import { NewDealByPhoneModal } from '../components/NewDealByPhoneModal';
 import { SmartHomeSalesPanel } from '../components/SmartHomeSalesPanel';
@@ -83,26 +83,29 @@ export function supportStats(deal: DealSummary) {
   const currentPayments = attachments.filter((a) => a.category === 'separation_payment' && !isAttachmentFromOtherLot(a, deal));
   const paymentProofs = currentPayments.length;
   const separationPaid = currentPayments.reduce((sum, a) => sum + (a.paymentAmount ?? 0), 0);
-  const separationRequired =
-    deal.plan?.simple?.separationTotal
-    ?? deal.plan?.rows.filter((row) => row.kind === 'separacion').reduce((sum, row) => sum + row.amount * row.count, 0)
-    ?? 0;
+  const separationProgress = computeSeparationProgress(deal.plan, separationPaid, paymentProofs);
+  const separationRequired = separationProgress.requiredTotal;
+  const separationRemaining = separationProgress.remainingTotal;
+  const separationOverpaid = separationProgress.overpaidTotal;
   const authorization = attachments.some((a) => a.category === 'benefit_authorization');
+  const benefitWaived = Boolean(deal.benefitExemption?.waived);
   const referral = attachments.some((a) => a.category === 'referral_evidence');
-  const separationPayments = deal.plan?.simple?.separationPayments?.length
-    ?? deal.plan?.rows.filter((row) => row.kind === 'separacion').reduce((sum, row) => sum + row.count, 0)
-    ?? 0;
+  const separationPayments = separationProgress.installments.length;
   const buyersOk = deal.buyers.length > 0 && buyerDocs >= deal.buyers.length;
-  const benefitOk = !deal.plan?.benefit || authorization;
+  const benefitOk = !deal.plan?.benefit || authorization || benefitWaived;
   const referralOk = !referralName(deal.plan?.referredBy) || referral;
-  const paymentOk = separationPayments === 0 || (paymentProofs >= separationPayments && separationPaid >= separationRequired);
+  const paymentOk = separationProgress.complete;
   const allOk = buyersOk && benefitOk && referralOk && paymentOk;
   return {
     buyerDocs,
     paymentProofs,
     separationPaid,
     separationRequired,
+    separationRemaining,
+    separationOverpaid,
+    separationProgress,
     authorization,
+    benefitWaived,
     referral,
     separationPayments,
     buyersOk,
@@ -122,9 +125,7 @@ export function missingSupportsSummary(deal: DealSummary): string[] {
   if (!s.referralOk) missing.push('Evidencia del referido');
   if (!s.paymentOk) {
     missing.push(
-      s.separationPaid < s.separationRequired
-        ? `Soporte de separación (${money(s.separationPaid)} / ${money(s.separationRequired)})`
-        : `Comprobantes de separación (${s.paymentProofs}/${s.separationPayments})`,
+      `Separación pendiente: faltan ${money(s.separationRemaining)} (${money(s.separationPaid)} / ${money(s.separationRequired)})`,
     );
   }
   return missing;
@@ -262,7 +263,6 @@ export function DealsPage() {
 
   const active = scopedDeals.filter((deal) => deal.status !== 'anulado').length;
   const complete = scopedDeals.filter((deal) => deal.status === 'promesa_firmada').length;
-  const totalValue = scopedDeals.filter((deal) => deal.status !== 'anulado').reduce((sum, deal) => sum + dealNetValue(deal), 0);
 
   const exportCsv = () => {
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -414,11 +414,10 @@ export function DealsPage() {
             )}
           </>
         ) : (<>
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Metric icon={Handshake} label="Negocios" value={String(scopedDeals.length)} />
           <Metric icon={FileCheck2} label="Activos" value={String(active)} />
           <Metric icon={CheckCircle2} label="Promesas firmadas" value={String(complete)} />
-          <Metric icon={BadgeDollarSign} label="Valor activo neto" value={money(totalValue)} />
         </section>
 
         <section className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:flex sm:flex-wrap">
@@ -474,9 +473,21 @@ export function DealsPage() {
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5 text-[10px]">
                     <SupportPill ok={stats.buyersOk} label={`Cédulas ${stats.buyerDocs}/${deal.buyers.length}`} />
-                    {Boolean(deal.plan?.benefit) && <SupportPill ok={stats.benefitOk} label="Autorización bono" />}
+                    {Boolean(deal.plan?.benefit) && (
+                      <SupportPill
+                        ok={stats.benefitOk}
+                        label={stats.benefitWaived && !stats.authorization ? 'Bono (no requiere)' : 'Autorización bono'}
+                      />
+                    )}
                     {Boolean(referralName(deal.plan?.referredBy)) && <SupportPill ok={stats.referralOk} label="Referido" />}
-                    {stats.separationPayments > 0 && <SupportPill ok={stats.paymentOk} label={`Separaciones ${stats.paymentProofs}/${stats.separationPayments}`} />}
+                    {stats.separationRequired > 0 && (
+                      <SupportPill
+                        ok={stats.paymentOk}
+                        label={stats.paymentOk
+                          ? `Separación ${money(stats.separationPaid)}`
+                          : `Separación ${money(stats.separationPaid)}/${money(stats.separationRequired)}`}
+                      />
+                    )}
                     <span className="rounded-full border border-zinc-700 px-2 py-1 text-zinc-400"><Paperclip size={10} className="mr-1 inline" />{deal.attachments?.length ?? 0} soportes</span>
                   </div>
                 </button>

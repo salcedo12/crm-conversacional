@@ -17,7 +17,8 @@ export type DealActivityEvent =
   | 'cancelled'
   | 'sent_to_signature'
   | 'signature_update'
-  | 'advisor_reassigned';
+  | 'advisor_reassigned'
+  | 'benefit_exemption';
 
 export interface DealActivityInput {
   companyId:       string;
@@ -148,12 +149,21 @@ export async function syncDealActivityToLeadAndSmartHome(input: DealActivityInpu
 
     if (input.syncToSmartHome !== false) {
       const leadObj: Lead = { ...(leadData as Lead), id: input.leadId, companyId: input.companyId };
-      await postLeadSmartHomeBitacora(leadObj, `[CRM · ${actionLabel}] ${description}`).catch((err) => {
+      const SMARTHOME_SYNC_BUDGET_MS = 5_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        postLeadSmartHomeBitacora(leadObj, `[CRM · ${actionLabel}] ${description}`),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Timeout de ${SMARTHOME_SYNC_BUDGET_MS}ms en bitácora SmartHome`)), SMARTHOME_SYNC_BUDGET_MS);
+        }),
+      ]).catch((err) => {
         logger.warn('[DealAudit] No se pudo sincronizar bitácora a SmartHome', {
           dealId: input.dealId,
           leadId: input.leadId,
           error: err instanceof Error ? err.message : String(err),
         });
+      }).finally(() => {
+        if (timer) clearTimeout(timer);
       });
     }
   } catch (err) {
