@@ -18,6 +18,7 @@ import { isCompanyTeamPhone } from '../modules/companies/teamPhones';
 import { pauseAiForAdvisorMessage } from '../modules/ai/aiRollout';
 import { ADVISOR_WHATSAPP_SOURCE } from '../modules/leads/leadClassification';
 import { getYcloudConfigForCompany } from '../modules/companies/channelCredentials.repository';
+import { handlePendingDealApprovalInbound } from './dealApproval.function';
 // ycloud client disponible para envíos futuros desde este webhook
 import { uploadMediaBuffer, mimeToExt } from '../utils/storageUpload';
 import { webhookEventExpireAt } from '../utils/webhookTtl';
@@ -413,6 +414,36 @@ async function processYcloudMessage(msg: YcloudInboundMessage): Promise<void> {
   if (!hasPhone && !userId) {
     logger.warn('[ycloud] Mensaje sin teléfono ni BSUID — no se puede identificar el lead', { msgId });
     return;
+  }
+
+  // ─── CHEQUEO DE AUTORIZACIÓN DE PLANES POR GERENCIA (WHATSAPP) ───
+  // Si el remitente tiene una solicitud de aprobación de plan pendiente,
+  // se procesa su respuesta (AUTORIZADO / RECHAZAR) antes de cualquier filtro de equipo o lead.
+  // Soporta texto normal, respuesta a botones de plantilla (quick reply button) o interactivos.
+  const inboundApprovalText =
+    msg.text?.body ||
+    (msg as any).button?.text ||
+    (msg as any).button?.payload ||
+    (msg as any).interactive?.button_reply?.title ||
+    (msg as any).interactive?.button_reply?.id ||
+    '';
+
+  if (hasPhone && inboundApprovalText.trim()) {
+    const handledApproval = await handlePendingDealApprovalInbound({
+      companyId,
+      fromPhone: normPhone || phone!,
+      textBody: inboundApprovalText.trim(),
+      msgId,
+    });
+    if (handledApproval) {
+      logger.info('[ycloud] Mensaje procesado como resolución de autorización de plan por gerencia', {
+        companyId,
+        phone: normPhone || phone,
+        msgId,
+        text: inboundApprovalText.trim(),
+      });
+      return;
+    }
   }
 
   // Si el remitente es un asesor o una línea interna de la empresa, NO se debe

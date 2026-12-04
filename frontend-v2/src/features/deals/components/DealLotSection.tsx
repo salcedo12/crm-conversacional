@@ -100,6 +100,7 @@ export function DealLotSection({ companyId, deal, projectHint, onChanged }: Deal
                 type="button"
                 disabled={busy}
                 onClick={() => setPicking(true)}
+                title="Reemplazar este lote por otro diferente en este negocio"
                 className={`${dealActionCls} text-emerald-300 hover:text-emerald-200`}
               >
                 Cambiar lote
@@ -120,9 +121,9 @@ export function DealLotSection({ companyId, deal, projectHint, onChanged }: Deal
         <button
           type="button"
           onClick={() => setPicking(true)}
-          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20 sm:inline-flex sm:min-h-0 sm:w-auto sm:justify-start sm:border-0 sm:bg-transparent sm:px-0 sm:text-[11px] sm:font-medium sm:hover:bg-transparent sm:hover:text-emerald-200"
+          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20 sm:inline-flex sm:min-h-0 sm:w-auto sm:px-3 sm:py-1.5 sm:text-xs"
         >
-          <MapPin size={12} /> Escoger lote
+          <MapPin size={13} /> Escoger lote
         </button>
       ) : null}
 

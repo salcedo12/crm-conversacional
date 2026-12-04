@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, BadgeDollarSign, Building2, CheckCircle2, Download, FileCheck2, FileText, Filter,
+  AlertTriangle, ArrowLeft, BadgeDollarSign, Ban, Building2, Calculator, CheckCircle2, Download, FileCheck2, FileText, Filter,
   Handshake, Loader2, MapPin, Paperclip, Phone, RefreshCw, Search, Trash2,
-  Upload, UserRound, X, XCircle,
+  Upload, UserRound, Users, X, XCircle,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole } from '@/features/auth/types';
 import {
+  cancelDeal,
   DEAL_STATUS_LABELS,
   deleteDealAttachment,
+  deleteDealDocument,
   downloadDealAttachment,
   downloadDealDocument,
   fetchDealDocumentPdf,
+  generateDealDocument,
+  getDeal,
   listCompanyDeals,
   listInventoryProjects,
   uploadDealAttachment,
@@ -27,6 +32,10 @@ import { DealSignatureStatus } from '../components/DealSignatureStatus';
 import { DealDocumentPreview } from '../components/DealDocumentPreview';
 import { NewDealByPhoneModal } from '../components/NewDealByPhoneModal';
 import { SmartHomeSalesPanel } from '../components/SmartHomeSalesPanel';
+import { DealPlanModal } from '../components/DealPlanModal';
+import { DealBuyersModal } from '../components/DealBuyersModal';
+import { DealLotSection } from '../components/DealLotSection';
+import { DealSalesReportModal } from '../components/DealSalesReportModal';
 
 const PROJECT_NAMES: Record<string, string> = {
   'rio-claro': 'Río Claro',
@@ -61,14 +70,14 @@ const LAGUNA_SECTORS = [
   { key: 'MAR CANARIAS', name: 'Mar Canarias', subtitle: 'Laguna Mar', logo: '/project-logos/mar-canarias.png', accent: 'from-cyan-950/80 to-emerald-950/30' },
 ];
 
-const CATEGORY_LABELS: Record<DealAttachmentCategory, string> = {
+export const CATEGORY_LABELS: Record<DealAttachmentCategory, string> = {
   buyer_identification: 'Cédula / documento del comprador',
   benefit_authorization: 'Autorización de bono o descuento',
   referral_evidence: 'Pantallazo o evidencia del referido',
   separation_payment: 'Soporte de pago de separación',
 };
 
-const STATUS_STYLE: Record<DealStatus, string> = {
+export const STATUS_STYLE: Record<DealStatus, string> = {
   borrador: 'border-zinc-700 bg-zinc-800 text-zinc-300',
   plan_listo: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
   preventa_en_firma: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
@@ -78,20 +87,20 @@ const STATUS_STYLE: Record<DealStatus, string> = {
   anulado: 'border-red-500/30 bg-red-500/10 text-red-300',
 };
 
-function money(value = 0) {
+export function money(value = 0) {
   return `$ ${Math.round(value).toLocaleString('es-CO')}`;
 }
 
-function dateTime(value: number | null | undefined) {
+export function dateTime(value: number | null | undefined) {
   return value ? new Date(value).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 }
 
-function projectName(projectId: string | undefined) {
+export function projectName(projectId: string | undefined) {
   if (!projectId) return 'Proyecto sin definir';
   return PROJECT_NAMES[projectId] || projectId.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function supportStats(deal: DealSummary) {
+export function supportStats(deal: DealSummary) {
   const attachments = deal.attachments ?? [];
   const buyerDocs = new Set(attachments.filter((a) => a.category === 'buyer_identification').map((a) => a.buyerClientId)).size;
   const paymentProofs = attachments.filter((a) => a.category === 'separation_payment').length;
@@ -104,6 +113,7 @@ function supportStats(deal: DealSummary) {
 }
 
 export function DealsPage() {
+  const navigate = useNavigate();
   const { companyId, role, platformAdmin, user } = useAuth();
   const isAdmin = platformAdmin || isAdminRole(role);
   const [deals, setDeals] = useState<DealSummary[]>([]);
@@ -323,7 +333,7 @@ export function DealsPage() {
             {filtered.map((deal) => {
               const stats = supportStats(deal);
               return (
-                <button key={deal.id} onClick={() => setSelectedId(deal.id)} className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-left transition hover:border-emerald-500/30 hover:bg-zinc-900">
+                <button key={deal.id} onClick={() => navigate(`/dashboard/deals/${deal.id}`)} className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-left transition hover:border-emerald-500/30 hover:bg-zinc-900">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-zinc-100">{deal.buyerNames?.join(', ') || deal.leadName || 'Sin compradores'}</p>
@@ -486,6 +496,37 @@ function SupportPill({ ok, label }: { ok: boolean; label: string }) {
   return <span className={`rounded-full border px-2 py-1 ${ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'}`}>{ok ? '✓' : '!'} {label}</span>;
 }
 
+export function DealSteps({ deal }: { deal: DealSummary }) {
+  const plan = deal.plan;
+  const planOk = !!plan && plan.lotId === deal.lot?.inventoryLotId;
+  const docs = deal.documents ?? [];
+  const signed = deal.status === 'preventa_firmada' || deal.status === 'promesa_en_firma' || deal.status === 'promesa_firmada';
+  const signing = deal.status === 'preventa_en_firma';
+  const steps: Array<{ label: string; short?: string; done: boolean; current?: boolean }> = [
+    { label: 'Compradores', short: 'Clientes', done: deal.buyers.length > 0 },
+    { label: 'Lote', done: !!deal.lot },
+    { label: 'Plan', done: planOk },
+    { label: 'Preventa', done: docs.some((d) => d.kind === 'preventa') },
+    { label: 'Firma', done: signed, current: signing },
+  ];
+  const next = steps.findIndex((s) => !s.done);
+  return (
+    <ol className="mt-3 grid grid-cols-5 gap-1.5" aria-label="Avance del negocio">
+      {steps.map((s, i) => {
+        const active = i === next;
+        return (
+          <li key={s.label} className="min-w-0">
+            <div className={`h-1 rounded-full ${s.done ? 'bg-emerald-400' : active || s.current ? 'bg-amber-400/80' : 'bg-zinc-800'}`} />
+            <p className={`mt-1.5 truncate text-[10px] ${s.done ? 'text-emerald-300' : active ? 'font-semibold text-amber-300' : 'text-zinc-600'}`}>
+              {s.short ? <><span className="min-[400px]:hidden">{s.short}</span><span className="hidden min-[400px]:inline">{s.label}</span></> : s.label}
+            </p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onChanged, onReload }: {
   deal: DealSummary;
   companyId: string;
@@ -496,9 +537,28 @@ function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onC
   /** Recarga los negocios (tras enviar a firma o actualizar su estado). */
   onReload: () => void;
 }) {
+  const [currentDeal, setCurrentDeal] = useState<DealSummary>(deal);
+  useEffect(() => { setCurrentDeal(deal); }, [deal]);
+
+  const [tab, setTab] = useState<'negocio' | 'contratos' | 'soportes'>('negocio');
+  const [planning, setPlanning] = useState(false);
+  const [editingBuyers, setEditingBuyers] = useState(false);
+  const [showSalesReport, setShowSalesReport] = useState(false);
+  const [generatingDoc, setGeneratingDoc] = useState<DealDocumentKind | null>(null);
+
+  const [canceling, setCanceling] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [busyCancel, setBusyCancel] = useState(false);
+
   const [preview, setPreview] = useState<{ title: string; kind: DealDocumentKind; version: number; pdf: { fileName: string; blob: Blob } } | null>(null);
   const [category, setCategory] = useState<DealAttachmentCategory>('buyer_identification');
-  const [buyerClientId, setBuyerClientId] = useState(deal.buyers[0]?.clientId ?? '');
+  const [buyerClientId, setBuyerClientId] = useState(currentDeal.buyers[0]?.clientId ?? '');
+  useEffect(() => {
+    if (!buyerClientId && currentDeal.buyers[0]?.clientId) {
+      setBuyerClientId(currentDeal.buyers[0].clientId);
+    }
+  }, [currentDeal.buyers, buyerClientId]);
+
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState('');
   const [note, setNote] = useState('');
@@ -506,20 +566,82 @@ function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onC
   const [busy, setBusy] = useState(false);
   const [downloadingDocument, setDownloadingDocument] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const attachments = deal.attachments ?? [];
-  const stats = supportStats(deal);
+
+  const attachments = currentDeal.attachments ?? [];
+  const stats = supportStats(currentDeal);
+
+  const editable = currentDeal.status === 'borrador' || currentDeal.status === 'plan_listo';
+  const planStale = !!currentDeal.plan && currentDeal.plan.lotId !== currentDeal.lot?.inventoryLotId;
+  const hasPreventa = (currentDeal.documents ?? []).some((d) => d.kind === 'preventa');
+  const canGeneratePreventa = currentDeal.status === 'plan_listo' || (hasPreventa && Boolean(currentDeal.lot) && Boolean(currentDeal.plan));
+
+  const handleRefresh = async () => {
+    try {
+      const updated = await getDeal(companyId, currentDeal.id);
+      setCurrentDeal(updated);
+      onChanged(updated);
+      onReload();
+    } catch (err) {
+      console.warn('[DealDetailModal] Error reloading deal:', err);
+      onReload();
+    }
+  };
+
+  const handleGenerateDoc = async (kind: DealDocumentKind) => {
+    setGeneratingDoc(kind);
+    setError(null);
+    try {
+      const res = await generateDealDocument(companyId, currentDeal.id, kind);
+      const updated = await getDeal(companyId, currentDeal.id);
+      setCurrentDeal(updated);
+      onChanged(updated);
+      onReload();
+      const pdf = await fetchDealDocumentPdf(companyId, currentDeal.id, kind, res.version);
+      setPreview({
+        title: `${kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v${res.version}`,
+        kind,
+        version: res.version,
+        pdf,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo generar el documento.');
+    } finally {
+      setGeneratingDoc(null);
+    }
+  };
+
+  const handleConfirmCancel = async () => {
+    if (cancelReason.trim().length < 3) return;
+    setBusyCancel(true);
+    setError(null);
+    try {
+      await cancelDeal(companyId, currentDeal.id, cancelReason.trim());
+      const updated = await getDeal(companyId, currentDeal.id);
+      setCurrentDeal(updated);
+      onChanged(updated);
+      onReload();
+      setCanceling(false);
+      setCancelReason('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo anular el negocio.');
+    } finally {
+      setBusyCancel(false);
+    }
+  };
 
   const handleUpload = async () => {
     if (!file) return;
     setBusy(true); setError(null);
     try {
       const attachment = await uploadDealAttachment({
-        companyId, dealId: deal.id, category, file,
+        companyId, dealId: currentDeal.id, category, file,
         ...(category === 'buyer_identification' ? { buyerClientId } : {}),
         ...(category === 'separation_payment' ? { paymentAmount: Number(paymentAmount.replace(/\D/g, '')), paymentDate } : {}),
         note,
       });
-      onChanged({ ...deal, attachments: [...attachments, attachment], updatedAt: Date.now() });
+      const updated = { ...currentDeal, attachments: [...attachments, attachment], updatedAt: Date.now() };
+      setCurrentDeal(updated);
+      onChanged(updated);
       setFile(null); setNote(''); setPaymentAmount(''); setPaymentDate('');
     } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo subir el soporte.'); }
     finally { setBusy(false); }
@@ -529,8 +651,10 @@ function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onC
     if (!window.confirm(`¿Eliminar “${attachment.fileName}”?`)) return;
     setBusy(true); setError(null);
     try {
-      await deleteDealAttachment(companyId, deal.id, attachment.id);
-      onChanged({ ...deal, attachments: attachments.filter((item) => item.id !== attachment.id), updatedAt: Date.now() });
+      await deleteDealAttachment(companyId, currentDeal.id, attachment.id);
+      const updated = { ...currentDeal, attachments: attachments.filter((item) => item.id !== attachment.id), updatedAt: Date.now() };
+      setCurrentDeal(updated);
+      onChanged(updated);
     } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo eliminar el soporte.'); }
     finally { setBusy(false); }
   };
@@ -540,7 +664,7 @@ function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onC
     const key = `${signed ? 'signed' : 'view'}-${kind}-${version}`;
     setDownloadingDocument(key); setError(null);
     try {
-      const pdf = await fetchDealDocumentPdf(companyId, deal.id, kind, version, signed);
+      const pdf = await fetchDealDocumentPdf(companyId, currentDeal.id, kind, version, signed);
       setPreview({ title: `${kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v${version}${signed ? ' · FIRMADO' : ''}`, kind, version, pdf });
     } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo abrir el documento.'); }
     finally { setDownloadingDocument(null); }
@@ -549,136 +673,459 @@ function DealDetailModal({ deal, companyId, currentUserId, isAdmin, onClose, onC
   const handleDocumentDownload = async (kind: DealDocumentKind, version: number) => {
     const key = `${kind}-${version}`;
     setDownloadingDocument(key); setError(null);
-    try { await downloadDealDocument(companyId, deal.id, kind, version); }
+    try { await downloadDealDocument(companyId, currentDeal.id, kind, version); }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo descargar el documento.'); }
     finally { setDownloadingDocument(null); }
   };
 
+  const handleDeleteDocument = async (kind: DealDocumentKind, version: number) => {
+    const label = `${kind === 'preventa' ? 'el Contrato de preventa' : 'la Promesa de compraventa'} v${version}`;
+    if (!window.confirm(`¿Seguro que deseas eliminar ${label}? Esta acción no se puede deshacer.`)) return;
+    const key = `del-${kind}-${version}`;
+    setDownloadingDocument(key); setError(null);
+    try {
+      await deleteDealDocument(companyId, currentDeal.id, kind, version);
+      const remainingDocs = (currentDeal.documents ?? []).filter((d) => !(d.kind === kind && d.version === version));
+      const updated = { ...currentDeal, documents: remainingDocs, updatedAt: Date.now() };
+      setCurrentDeal(updated);
+      onChanged(updated);
+      onReload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo eliminar el documento.');
+    } finally {
+      setDownloadingDocument(null);
+    }
+  };
+
   return (
-    <div className="deal-touch fixed inset-0 z-50 flex items-stretch justify-center bg-black/75 sm:items-center sm:p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      {preview && <DealDocumentPreview title={preview.title} pdf={preview.pdf} onDownloadWord={isAdmin ? () => downloadDealDocument(companyId, deal.id, preview.kind, preview.version) : undefined} onClose={() => setPreview(null)} />}
-      <div className="h-[100dvh] w-full max-w-5xl overflow-y-auto overscroll-contain bg-zinc-950 pb-[var(--safe-bottom)] shadow-2xl sm:h-auto sm:max-h-[94dvh] sm:rounded-2xl sm:border sm:border-zinc-700">
-        <header className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-4 pb-3 pt-[max(0.75rem,var(--safe-top))] backdrop-blur sm:p-4">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">{projectName(deal.lot?.projectId)}</p>
-            <h2 className="mt-0.5 text-lg font-extrabold text-zinc-100 sm:text-xl">{deal.lot ? `${deal.lot.sector} · Lote ${deal.lot.lotNumber}` : 'Sin lote seleccionado'}</h2>
-            <p className="mt-1 truncate text-xs text-zinc-500">{deal.buyerNames?.join(', ') || deal.leadName} · {deal.advisorName}</p>
+    <div className="deal-touch fixed inset-0 z-50 flex items-stretch justify-center bg-black/75 sm:items-center sm:p-3">
+      {preview && (
+        <DealDocumentPreview
+          title={preview.title}
+          pdf={preview.pdf}
+          onDownloadWord={isAdmin ? () => downloadDealDocument(companyId, currentDeal.id, preview.kind, preview.version) : undefined}
+          onClose={() => setPreview(null)}
+        />
+      )}
+      {planning && (
+        <DealPlanModal
+          companyId={companyId}
+          deal={currentDeal}
+          onClose={() => setPlanning(false)}
+          onSaved={() => { setPlanning(false); void handleRefresh(); }}
+        />
+      )}
+      {editingBuyers && (
+        <DealBuyersModal
+          companyId={companyId}
+          deal={currentDeal}
+          lead={{ id: currentDeal.leadId, name: currentDeal.leadName ?? '' } as any}
+          onClose={() => setEditingBuyers(false)}
+          onSaved={() => { setEditingBuyers(false); void handleRefresh(); }}
+        />
+      )}
+      {showSalesReport && (
+        <DealSalesReportModal
+          deal={currentDeal}
+          companyId={companyId}
+          currentUserName={currentDeal.advisorName || 'Asesor'}
+          onClose={() => setShowSalesReport(false)}
+          onSaved={() => void handleRefresh()}
+        />
+      )}
+
+      <div className="h-[100dvh] w-full max-w-2xl overflow-y-auto overscroll-contain bg-zinc-950 pb-[var(--safe-bottom)] shadow-2xl sm:h-auto sm:max-h-[94dvh] sm:rounded-2xl sm:border sm:border-zinc-800">
+        <header className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/95 px-4 pb-3 pt-[max(0.75rem,var(--safe-top))] backdrop-blur sm:p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">{projectName(currentDeal.lot?.projectId)}</p>
+              <h2 className="mt-0.5 text-lg font-extrabold text-zinc-100 sm:text-xl">{currentDeal.lot ? `${currentDeal.lot.sector} · Lote ${currentDeal.lot.lotNumber}` : 'Sin lote seleccionado'}</h2>
+              <p className="mt-1 truncate text-xs text-zinc-500">{currentDeal.buyerNames?.join(', ') || currentDeal.leadName} · {currentDeal.advisorName}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSalesReport(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+              >
+                <FileText size={13} /> Reporte
+              </button>
+              <button onClick={onClose} aria-label="Cerrar" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200">
+                <X size={18} />
+              </button>
+            </div>
           </div>
-          <button onClick={onClose} aria-label="Cerrar" className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 sm:mr-0 sm:h-9 sm:w-9"><X size={18} /></button>
+
+          {/* Barra de pestañas (3 pestañas) */}
+          <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-zinc-800 bg-zinc-900/60 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setTab('negocio')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                tab === 'negocio' ? 'bg-emerald-600 font-bold text-white shadow' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Users size={13} /> Negocio
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('contratos')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                tab === 'contratos' ? 'bg-emerald-600 font-bold text-white shadow' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <FileText size={13} /> Contratos
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('soportes')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                tab === 'soportes' ? 'bg-emerald-600 font-bold text-white shadow' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Paperclip size={13} /> Soportes
+            </button>
+          </div>
         </header>
 
-        <div className="grid gap-5 p-4 lg:grid-cols-[0.9fr_1.4fr]">
-          <div className="space-y-4">
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Resumen</h3>
-              <div className="mt-3 space-y-2 text-xs text-zinc-400">
-                <p><strong className="text-zinc-200">Estado:</strong> {DEAL_STATUS_LABELS[deal.status]}</p>
-                <p><strong className="text-zinc-200">Valor:</strong> {deal.plan ? money(deal.plan.landValue) : 'Sin plan'}</p>
-                {deal.plan && (
-                  <p>
-                    <strong className="text-zinc-200">Plazo:</strong> {deal.plan.termMonths ? `${deal.plan.termMonths} meses` : 'De contado'}
-                    {deal.plan.specialTerm && (
-                      <span className="text-amber-300"> · especial{deal.plan.specialTerm.approvedBy ? `, aprobado por ${deal.plan.specialTerm.approvedBy}` : ''}</span>
-                    )}
-                  </p>
-                )}
-                <p><strong className="text-zinc-200">Bono/descuento:</strong> {deal.plan?.benefit ? money(deal.plan.benefit) : 'No aplica'}</p>
-                <p><strong className="text-zinc-200">Referido por:</strong> {referralName(deal.plan?.referredBy) || 'No aplica'}</p>
-                <p><strong className="text-zinc-200">Documentos generados:</strong> {deal.documents?.length ?? 0}</p>
-              </div>
-            </section>
+        <div className="p-4 space-y-4">
+          {error && <p className="rounded-lg bg-red-950/60 px-3 py-2 text-xs text-red-200">{error}</p>}
 
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Control documental</h3>
-              <div className="mt-3 space-y-2">
-                <Checklist ok={stats.buyerDocs >= deal.buyers.length && deal.buyers.length > 0} text={`Documentos compradores: ${stats.buyerDocs}/${deal.buyers.length}`} />
-                {Boolean(deal.plan?.benefit) && <Checklist ok={stats.authorization} text="Autorización de bono/descuento" />}
-                {Boolean(referralName(deal.plan?.referredBy)) && <Checklist ok={stats.referral} text="Evidencia del referido" />}
-                {stats.separationPayments > 0 && <Checklist ok={stats.paymentProofs >= stats.separationPayments} text={`Soportes de separación: ${stats.paymentProofs}/${stats.separationPayments}`} />}
-              </div>
-            </section>
+          {/* TAB 1: NEGOCIO (Gestión, Resumen y Control Documental) */}
+          {tab === 'negocio' && (
+            <div className="space-y-4">
+              {/* GESTIÓN DEL NEGOCIO */}
+              <section className="space-y-3.5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">Gestión del negocio</h3>
+                  <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${STATUS_STYLE[currentDeal.status]}`}>
+                    {DEAL_STATUS_LABELS[currentDeal.status]}
+                  </span>
+                </div>
 
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Agregar soporte</h3>
-              <div className="mt-3 space-y-2">
-                <select value={category} onChange={(e) => setCategory(e.target.value as DealAttachmentCategory)} className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200">
-                  {Object.entries(CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-                {category === 'buyer_identification' && (
-                  <select value={buyerClientId} onChange={(e) => setBuyerClientId(e.target.value)} className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200">
-                    {deal.buyers.sort((a, b) => a.order - b.order).map((buyer) => <option key={buyer.clientId} value={buyer.clientId}>{deal.buyerNames?.[buyer.order - 1] || `Comprador ${buyer.order}`}</option>)}
-                  </select>
-                )}
-                {category === 'separation_payment' && <div className="grid grid-cols-2 gap-2"><input value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Valor pagado" className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200" /><input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200" /></div>}
-                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Nota opcional: autorización, número de recibo, observación…" className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200" />
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-700 px-3 py-3 text-xs text-zinc-400 hover:border-emerald-500/50 hover:text-emerald-300"><Upload size={14} />{file ? file.name : 'Seleccionar imagen o PDF (máx. 10 MB)'}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
-                <button onClick={() => void handleUpload()} disabled={!file || busy || (category === 'buyer_identification' && !buyerClientId) || (category === 'separation_payment' && (!paymentAmount || !paymentDate))} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40">{busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} Guardar soporte</button>
-                {error && <p className="text-xs text-red-300">{error}</p>}
-              </div>
-            </section>
-          </div>
+                <DealSteps deal={currentDeal} />
 
-          <div className="space-y-4">
-            <section className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-              <div className="flex items-center justify-between"><h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100"><FileCheck2 size={16} className="text-emerald-400" /> Contratos y promesas</h3><span className="text-xs text-zinc-500">{deal.documents?.length ?? 0} documento(s)</span></div>
-              {!deal.documents?.length && <div className="mt-3 rounded-xl border border-dashed border-zinc-800 py-8 text-center text-xs text-zinc-500"><FileText size={22} className="mx-auto mb-2" />Aún no se han generado contratos ni promesas.</div>}
-              <div className="mt-3 space-y-2">
-                {[...(deal.documents ?? [])].reverse().map((document) => (
-                  <div key={`${document.kind}-${document.version}`} className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-zinc-100">{document.kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v{document.version}</p>
-                      <p className="mt-1 text-[10px] text-zinc-500">Generado: {dateTime(document.generatedAt)} · Estado: {document.signatureStatus || 'generado'}</p>
-                      <p className="mt-1 truncate text-[10px] font-medium text-emerald-400">{projectName(deal.lot?.projectId)} · {deal.lot?.sector} · Lote {deal.lot?.lotNumber}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap gap-1.5 sm:justify-end">
-                      {document.signatureStatus === 'firmado' && document.signedPdfStoragePath && (
-                        <button onClick={() => void handleView(document.kind, document.version, true)} disabled={!!downloadingDocument}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50">
-                          {downloadingDocument === `signed-${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />} Firmado
-                        </button>
-                      )}
-                      <button onClick={() => void handleView(document.kind, document.version)} disabled={!!downloadingDocument}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50">
-                        {downloadingDocument === `view-${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />} Ver
+                {/* Compradores */}
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      <Users size={12} /> Compradores {currentDeal.buyers.length}/4
+                    </span>
+                    {editable && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingBuyers(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+                      >
+                        <Users size={12} /> {currentDeal.buyers.length ? 'Editar / agregar' : 'Registrar compradores'}
                       </button>
-                      {isAdmin && (
-                        <button
-                          onClick={() => void handleDocumentDownload(document.kind, document.version)}
-                          disabled={downloadingDocument === `${document.kind}-${document.version}`}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
-                        >
-                          {downloadingDocument === `${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Word
-                        </button>
+                    )}
+                  </div>
+                  {currentDeal.buyerProfiles && currentDeal.buyerProfiles.length > 0 ? (
+                    <div className="mt-2 space-y-1.5">
+                      {currentDeal.buyerProfiles.map((b, i) => (
+                        <div key={b.id || i} className="text-xs">
+                          <p className="font-bold text-zinc-100">{b.firstNames} {b.lastNames}</p>
+                          <p className="text-[11px] text-zinc-500">
+                            {i === 0 ? 'Titular' : 'Comprador'} · {b.identificationKind} {b.identificationNumber}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : currentDeal.buyerNames?.length ? (
+                    <div className="mt-2">
+                      <p className="text-sm font-bold text-zinc-100">{currentDeal.buyerNames.join(', ')}</p>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-amber-300/90">Faltan los compradores</p>
+                  )}
+                </div>
+
+                {/* Lote */}
+                <DealLotSection
+                  companyId={companyId}
+                  deal={currentDeal}
+                  onChanged={() => void handleRefresh()}
+                />
+
+                {/* Plan */}
+                {currentDeal.lot && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                    {currentDeal.plan && !planStale ? (
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                        <Calculator size={13} className="shrink-0 text-emerald-400" />
+                        Plan: {money(currentDeal.plan.landValue)}{currentDeal.plan.termMonths ? ` · ${currentDeal.plan.termMonths} meses` : ' · de contado'}
+                        {currentDeal.plan.specialTerm && (
+                          <span className="ml-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-300">
+                            Especial
+                          </span>
+                        )}
+                      </p>
+                    ) : planStale ? (
+                      <p className="flex items-center gap-1 text-xs text-amber-300">
+                        <AlertTriangle size={12} className="shrink-0" /> El plan era para otro lote; revísalo.
+                      </p>
+                    ) : (
+                      <span className="text-xs text-zinc-500">Falta el plan de negocio.</span>
+                    )}
+                    {editable && (
+                      <button
+                        type="button"
+                        onClick={() => setPlanning(true)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-zinc-800 transition"
+                      >
+                        <Calculator size={12} /> {currentDeal.plan ? 'Editar plan' : 'Armar plan'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Anular negocio */}
+                {editable && (
+                  <div className="pt-2 text-center">
+                    {canceling ? (
+                      <div className="space-y-2 text-left">
+                        <textarea
+                          value={cancelReason}
+                          onChange={(e) => setCancelReason(e.target.value)}
+                          placeholder="Motivo para anular este negocio"
+                          rows={2}
+                          className="w-full resize-none rounded-lg border border-zinc-700 bg-zinc-800/90 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-red-400"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busyCancel || cancelReason.trim().length < 3}
+                            onClick={() => void handleConfirmCancel()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                          >
+                            {busyCancel && <Loader2 size={11} className="animate-spin" />} Confirmar anulación
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setCanceling(false); setCancelReason(''); }}
+                            className="px-2 py-1 text-xs text-zinc-500 hover:text-zinc-300"
+                          >
+                            Volver
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCanceling(true)}
+                        className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-red-400 transition"
+                      >
+                        <Ban size={12} /> Anular negocio
+                      </button>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* RESUMEN */}
+              <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Resumen</h3>
+                <div className="mt-3 space-y-2 text-xs text-zinc-400">
+                  <p><strong className="text-zinc-200">Estado:</strong> {DEAL_STATUS_LABELS[currentDeal.status]}</p>
+                  <p><strong className="text-zinc-200">Valor:</strong> {currentDeal.plan ? money(currentDeal.plan.landValue) : 'Sin plan'}</p>
+                  {currentDeal.plan && (
+                    <p>
+                      <strong className="text-zinc-200">Plazo:</strong> {currentDeal.plan.termMonths ? `${currentDeal.plan.termMonths} meses` : 'De contado'}
+                      {currentDeal.plan.specialTerm && (
+                        <span className="text-amber-300"> · especial{currentDeal.plan.specialTerm.approvedBy ? `, aprobado por ${currentDeal.plan.specialTerm.approvedBy}` : ''}</span>
                       )}
+                    </p>
+                  )}
+                  <p><strong className="text-zinc-200">Bono/descuento:</strong> {currentDeal.plan?.benefit ? money(currentDeal.plan.benefit) : 'No aplica'}</p>
+                  <p><strong className="text-zinc-200">Referido por:</strong> {referralName(currentDeal.plan?.referredBy) || 'No aplica'}</p>
+                  <p><strong className="text-zinc-200">Documentos generados:</strong> {currentDeal.documents?.length ?? 0}</p>
+                  <p><strong className="text-zinc-200">Reporte de venta:</strong> Pendiente por generar</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSalesReport(true)}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition shadow-lg shadow-emerald-950/40"
+                >
+                  <FileText size={14} /> Generar reporte de venta
+                </button>
+              </section>
+
+              {/* CONTROL DOCUMENTAL */}
+              <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Control documental</h3>
+                <div className="mt-3 space-y-2">
+                  <Checklist ok={stats.buyerDocs >= currentDeal.buyers.length && currentDeal.buyers.length > 0} text={`Documentos compradores: ${stats.buyerDocs}/${currentDeal.buyers.length}`} />
+                  {Boolean(currentDeal.plan?.benefit) && <Checklist ok={stats.authorization} text="Autorización de bono/descuento" />}
+                  {Boolean(referralName(currentDeal.plan?.referredBy)) && <Checklist ok={stats.referral} text="Evidencia del referido" />}
+                  {stats.separationPayments > 0 && <Checklist ok={stats.paymentProofs >= stats.separationPayments} text={`Soportes de separación: ${stats.paymentProofs}/${stats.separationPayments}`} />}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 2: CONTRATOS (Generación, Listado y Firma Digital DocuBlock) */}
+          {tab === 'contratos' && (
+            <div className="space-y-4">
+              {/* Generar contratos */}
+              <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">Generar contratos</h3>
+                  <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${STATUS_STYLE[currentDeal.status]}`}>
+                    {DEAL_STATUS_LABELS[currentDeal.status]}
+                  </span>
+                </div>
+
+                {canGeneratePreventa ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={!!generatingDoc}
+                        onClick={() => void handleGenerateDoc('preventa')}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-500 transition disabled:opacity-50"
+                      >
+                        {generatingDoc === 'preventa' ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                        {hasPreventa ? 'Generar preventa de nuevo' : 'Generar preventa'}
+                      </button>
+                      {hasPreventa ? (
+                        <button
+                          type="button"
+                          disabled={!!generatingDoc}
+                          onClick={() => void handleGenerateDoc('promesa')}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 transition disabled:opacity-50"
+                        >
+                          {generatingDoc === 'promesa' ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                          Generar promesa
+                        </button>
+                      ) : (
+                        <div className="flex items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-[11px] text-zinc-500 text-center">
+                          La promesa se habilita tras generar la preventa
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      Genera la versión oficial del documento en Word y PDF con base en el plan acordado y los compradores registrados.
+                    </p>
+                  </div>
+                ) : currentDeal.status !== 'anulado' ? (
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300">
+                    Para generar la preventa o la promesa completa primero los compradores, el lote y el plan en la pestaña <strong>Negocio</strong> (estado "Plan listo").
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">
+                    Este negocio está anulado.
+                  </div>
+                )}
+              </section>
+
+              {/* Listado de Contratos y promesas */}
+              <section className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+                    <FileCheck2 size={16} className="text-emerald-400" /> Contratos y promesas
+                  </h3>
+                  <span className="text-xs text-zinc-500">{currentDeal.documents?.length ?? 0} documento(s)</span>
+                </div>
+                {!currentDeal.documents?.length && (
+                  <div className="mt-3 rounded-xl border border-dashed border-zinc-800 py-8 text-center text-xs text-zinc-500">
+                    <FileText size={22} className="mx-auto mb-2" />
+                    Aún no se han generado contratos ni promesas.
+                  </div>
+                )}
+                <div className="mt-3 space-y-2">
+                  {[...(currentDeal.documents ?? [])].reverse().map((document) => (
+                    <div key={`${document.kind}-${document.version}`} className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-zinc-100">{document.kind === 'preventa' ? 'Contrato de preventa' : 'Promesa de compraventa'} · v{document.version}</p>
+                        <p className="mt-1 text-[10px] text-zinc-500">Generado: {dateTime(document.generatedAt)} · Estado: {document.signatureStatus || 'generado'}</p>
+                        <p className="mt-1 truncate text-[10px] font-medium text-emerald-400">{projectName(currentDeal.lot?.projectId)} · {currentDeal.lot?.sector} · Lote {currentDeal.lot?.lotNumber}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-1.5 sm:justify-end">
+                        {document.signatureStatus === 'firmado' && document.signedPdfStoragePath && (
+                          <button onClick={() => void handleView(document.kind, document.version, true)} disabled={!!downloadingDocument}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50">
+                            {downloadingDocument === `signed-${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />} Firmado
+                          </button>
+                        )}
+                        <button onClick={() => void handleView(document.kind, document.version)} disabled={!!downloadingDocument}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50">
+                          {downloadingDocument === `view-${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />} Ver
+                        </button>
+                        {isAdmin && (
+                          <button
+                            onClick={() => void handleDocumentDownload(document.kind, document.version)}
+                            disabled={downloadingDocument === `${document.kind}-${document.version}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                          >
+                            {downloadingDocument === `${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Word
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteDocument(document.kind, document.version)}
+                            disabled={downloadingDocument === `del-${document.kind}-${document.version}`}
+                            title="Eliminar este contrato"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-500/20 hover:text-red-300 disabled:opacity-50"
+                          >
+                            {downloadingDocument === `del-${document.kind}-${document.version}` ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} Borrar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {/* Estado de la firma en DocuBlock: quién firmó, reenviar, actualizar y enviar a firma. */}
+                <DealSignatureStatus companyId={companyId} deal={currentDeal} canManage={isAdmin} onChanged={handleRefresh} onViewSigned={(doc) => handleView(doc.kind, doc.version, true)} />
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: SOPORTES */}
+          {tab === 'soportes' && (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-400">Agregar soporte</h3>
+                <div className="mt-3 space-y-2">
+                  <select value={category} onChange={(e) => setCategory(e.target.value as DealAttachmentCategory)} className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200">
+                    {Object.entries(CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                  {category === 'buyer_identification' && (
+                    <select value={buyerClientId} onChange={(e) => setBuyerClientId(e.target.value)} className="h-9 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200">
+                      {currentDeal.buyers.sort((a, b) => a.order - b.order).map((buyer) => <option key={buyer.clientId} value={buyer.clientId}>{currentDeal.buyerNames?.[buyer.order - 1] || `Comprador ${buyer.order}`}</option>)}
+                    </select>
+                  )}
+                  {category === 'separation_payment' && <div className="grid grid-cols-2 gap-2"><input value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Valor pagado" className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200" /><input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} className="h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-200" /></div>}
+                  <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Nota opcional: autorización, número de recibo, observación…" className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200" />
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-700 px-3 py-3 text-xs text-zinc-400 hover:border-emerald-500/50 hover:text-emerald-300"><Upload size={14} />{file ? file.name : 'Seleccionar imagen o PDF (máx. 10 MB)'}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+                  <button onClick={() => void handleUpload()} disabled={!file || busy || (category === 'buyer_identification' && !buyerClientId) || (category === 'separation_payment' && (!paymentAmount || !paymentDate))} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40">{busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} Guardar soporte</button>
+                  {error && <p className="text-xs text-red-300">{error}</p>}
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+                <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-zinc-200">Soportes del negocio</h3><span className="text-xs text-zinc-500">{attachments.length} archivo(s)</span></div>
+                {!attachments.length && <div className="mt-4 rounded-xl border border-dashed border-zinc-800 py-12 text-center text-xs text-zinc-500"><FileText size={24} className="mx-auto mb-2" />Aún no hay soportes cargados.</div>}
+                <div className="mt-3 space-y-2">
+                {attachments.map((attachment) => (
+                  <div key={attachment.id} className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wide text-emerald-400">{CATEGORY_LABELS[attachment.category]}</p><p className="mt-1 truncate text-xs font-semibold text-zinc-200">{attachment.fileName}</p><p className="mt-1 text-[10px] text-zinc-500">{attachment.buyerName || ''}{attachment.paymentAmount ? `${attachment.buyerName ? ' · ' : ''}${money(attachment.paymentAmount)} · ${attachment.paymentDate}` : ''}</p>{attachment.note && <p className="mt-2 text-xs text-zinc-400">{attachment.note}</p>}<p className="mt-2 text-[10px] text-zinc-600">{attachment.uploadedByName} · {dateTime(attachment.uploadedAt)}</p></div>
+                      <div className="flex shrink-0 gap-1"><button onClick={() => void downloadDealAttachment(companyId, currentDeal.id, attachment.id)} title="Descargar" className="rounded-lg border border-zinc-700 p-2 text-emerald-300 hover:bg-zinc-800"><Download size={14} /></button>{(isAdmin || attachment.uploadedBy === currentUserId) && <button onClick={() => void handleDelete(attachment)} title="Eliminar" disabled={busy} className="rounded-lg border border-zinc-700 p-2 text-red-300 hover:bg-red-500/10"><Trash2 size={14} /></button>}</div>
                     </div>
                   </div>
                 ))}
-              </div>
-              {/* Estado de la firma en DocuBlock: quién firmó, reenviar, actualizar y enviar a firma. */}
-              <DealSignatureStatus companyId={companyId} deal={deal} canManage={isAdmin} onChanged={onReload} onViewSigned={(doc) => handleView(doc.kind, doc.version, true)} />
-            </section>
-
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-              <div className="flex items-center justify-between"><h3 className="text-sm font-bold text-zinc-200">Soportes del negocio</h3><span className="text-xs text-zinc-500">{attachments.length} archivo(s)</span></div>
-              {!attachments.length && <div className="mt-4 rounded-xl border border-dashed border-zinc-800 py-12 text-center text-xs text-zinc-500"><FileText size={24} className="mx-auto mb-2" />Aún no hay soportes cargados.</div>}
-              <div className="mt-3 space-y-2">
-              {attachments.map((attachment) => (
-                <div key={attachment.id} className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wide text-emerald-400">{CATEGORY_LABELS[attachment.category]}</p><p className="mt-1 truncate text-xs font-semibold text-zinc-200">{attachment.fileName}</p><p className="mt-1 text-[10px] text-zinc-500">{attachment.buyerName || ''}{attachment.paymentAmount ? `${attachment.buyerName ? ' · ' : ''}${money(attachment.paymentAmount)} · ${attachment.paymentDate}` : ''}</p>{attachment.note && <p className="mt-2 text-xs text-zinc-400">{attachment.note}</p>}<p className="mt-2 text-[10px] text-zinc-600">{attachment.uploadedByName} · {dateTime(attachment.uploadedAt)}</p></div>
-                    <div className="flex shrink-0 gap-1"><button onClick={() => void downloadDealAttachment(companyId, deal.id, attachment.id)} title="Descargar" className="rounded-lg border border-zinc-700 p-2 text-emerald-300 hover:bg-zinc-800"><Download size={14} /></button>{(isAdmin || attachment.uploadedBy === currentUserId) && <button onClick={() => void handleDelete(attachment)} title="Eliminar" disabled={busy} className="rounded-lg border border-zinc-700 p-2 text-red-300 hover:bg-red-500/10"><Trash2 size={14} /></button>}</div>
-                  </div>
                 </div>
-              ))}
-              </div>
-            </section>
-          </div>
+              </section>
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function Checklist({ ok, text }: { ok: boolean; text: string }) {
+export function Checklist({ ok, text }: { ok: boolean; text: string }) {
   return <div className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${ok ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-300' : 'border-amber-500/20 bg-amber-500/5 text-amber-300'}`}>{ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />} {text}</div>;
 }

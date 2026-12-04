@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Ban, Calculator, Loader2, Plus, Users } from 'lucide-react';
 import type { Lead } from '@/features/inbox/types';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isViewerRole } from '@/features/auth/types';
-import { DealBuyersModal } from './DealBuyersModal';
+import { DealBuyersModal, profileToInput } from './DealBuyersModal';
 import { DealLotSection } from './DealLotSection';
 import { DealPlanModal } from './DealPlanModal';
 import { DealDocumentsSection } from './DealDocumentsSection';
@@ -14,6 +14,7 @@ import {
   createDeal,
   DEAL_STATUS_LABELS,
   listLeadDeals,
+  saveDealBuyers,
   type DealStatus,
   type DealSummary,
 } from '../services/deals.service';
@@ -59,14 +60,48 @@ export function LeadDealsPanel({ companyId, lead }: { companyId: string; lead: L
 
   useEffect(() => { setLoading(true); void load(); }, [load]);
 
+  const syncingBuyersRef = useRef(false);
+
+  // Si hay algún negocio en borrador sin compradores pero otro negocio ya los tiene,
+  // vincularlos automáticamente para no obligar al asesor a rellenar nada
+  useEffect(() => {
+    if (loading || syncingBuyersRef.current) return;
+    const dealWithoutBuyers = deals.find((d) => d.status === 'borrador' && d.buyers.length === 0);
+    const dealWithBuyers = deals.find((d) => d.buyerProfiles && d.buyerProfiles.length > 0);
+    if (dealWithoutBuyers && dealWithBuyers && dealWithBuyers.buyerProfiles.length > 0) {
+      syncingBuyersRef.current = true;
+      const clientInputs = dealWithBuyers.buyerProfiles.map(profileToInput);
+      saveDealBuyers(companyId, dealWithoutBuyers.id, clientInputs)
+        .then(() => load())
+        .catch((err) => console.warn('[LeadDealsPanel] Auto-vinculación falló', err))
+        .finally(() => { syncingBuyersRef.current = false; });
+    }
+  }, [deals, loading, companyId, load]);
+
   const handleCreate = async () => {
     setCreating(true);
     setError(null);
     try {
       const dealId = await createDeal(companyId, lead.id);
+
+      // Si otro negocio de este lead ya tiene compradores registrados, vincularlos de inmediato
+      const prevWithBuyers = deals.find((d) => d.buyerProfiles && d.buyerProfiles.length > 0);
+      if (prevWithBuyers && prevWithBuyers.buyerProfiles.length > 0) {
+        try {
+          const clientInputs = prevWithBuyers.buyerProfiles.map(profileToInput);
+          await saveDealBuyers(companyId, dealId, clientInputs);
+        } catch (saveErr) {
+          console.warn('[LeadDealsPanel] No se pudieron vincular compradores automáticamente', saveErr);
+        }
+      }
+
       const list = await load();
       const created = list.find((d) => d.id === dealId);
-      if (created) setEditing(created);
+      // Solo abrir la ficha si el cliente NO tiene compradores registrados en ningún negocio
+      const hasAnyBuyers = deals.some((d) => (d.buyers && d.buyers.length > 0) || (d.buyerProfiles && d.buyerProfiles.length > 0));
+      if (created && created.buyers.length === 0 && !hasAnyBuyers) {
+        setEditing(created);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo crear el negocio.');
     } finally {
@@ -90,10 +125,27 @@ export function LeadDealsPanel({ companyId, lead }: { companyId: string; lead: L
     }
   };
 
-  const hasOpenDeal = deals.some((d) => d.status !== 'anulado');
+  // Indicar si hay un borrador pendiente por escoger lote
+  const hasDraftWithoutLot = deals.some((d) => d.status === 'borrador' && !d.lot);
 
   return (
     <div className="space-y-2.5">
+      {deals.length > 0 && !readOnly && !loading && (
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+          <p className="text-xs font-semibold text-zinc-400">
+            {deals.length === 1 ? '1 negocio registrado' : `${deals.length} negocios registrados`}
+          </p>
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={creating}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+          >
+            {creating ? <Loader2 size={12} className="animate-spin" /> : <Plus size={13} />}
+            Agregar otro lote
+          </button>
+        </div>
+      )}
       {loading ? (
         <p className="flex items-center gap-1.5 text-xs text-zinc-500"><Loader2 size={12} className="animate-spin" /> Cargando negocios…</p>
       ) : deals.length === 0 ? (
@@ -107,9 +159,20 @@ export function LeadDealsPanel({ companyId, lead }: { companyId: string; lead: L
           return (
             <div key={deal.id} className="rounded-xl border border-zinc-800 bg-zinc-950/40 px-3 py-3 sm:rounded-lg sm:py-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[deal.status]}`}>
-                  {DEAL_STATUS_LABELS[deal.status]}
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[deal.status]}`}>
+                    {DEAL_STATUS_LABELS[deal.status]}
+                  </span>
+                  {deal.lot ? (
+                    <span className="text-xs font-semibold text-zinc-300 sm:text-[11px]">
+                      {deal.lot.sector} · Lote {deal.lot.lotNumber}
+                    </span>
+                  ) : (
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                      Pendiente asignar lote
+                    </span>
+                  )}
+                </div>
                 {deal.createdAt && (
                   <span className="text-[10px] text-zinc-600">{new Date(deal.createdAt).toLocaleDateString('es-CO')}</span>
                 )}
@@ -191,15 +254,23 @@ export function LeadDealsPanel({ companyId, lead }: { companyId: string; lead: L
         })
       )}
 
-      {!readOnly && !loading && !hasOpenDeal && (
-        <button
-          type="button"
-          onClick={handleCreate}
-          disabled={creating}
-          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 sm:inline-flex sm:min-h-0 sm:w-auto sm:rounded-md sm:px-2.5 sm:py-1.5 sm:text-[11px]"
-        >
-          {creating ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} Crear negocio
-        </button>
+      {!readOnly && !loading && (
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={creating}
+            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 sm:inline-flex sm:min-h-0 sm:w-auto sm:rounded-md sm:px-2.5 sm:py-1.5 sm:text-[11px]"
+          >
+            {creating ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
+            {deals.length === 0 ? 'Crear negocio' : 'Agregar otro negocio / lote'}
+          </button>
+          {hasDraftWithoutLot && deals.length > 0 && (
+            <p className="mt-1 text-[11px] text-amber-300/90">
+              Ya tienes el nuevo lote en borrador arriba. Haz clic en <strong>Escoger lote</strong> para seleccionarlo.
+            </p>
+          )}
+        </div>
       )}
 
       {error && <p className="rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
@@ -218,6 +289,7 @@ export function LeadDealsPanel({ companyId, lead }: { companyId: string; lead: L
           companyId={companyId}
           deal={editing}
           lead={lead}
+          fallbackBuyers={deals.find((d) => d.id !== editing.id && d.buyerProfiles?.length)?.buyerProfiles}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); void load(); }}
         />

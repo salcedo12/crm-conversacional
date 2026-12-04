@@ -59,6 +59,7 @@ export {
   getDealLotStatus,
 } from './http/dealLots.function';
 export { getDealPriceOptions, saveDealPlan } from './http/dealPlan.function';
+export { requestPlanApproval, checkPlanApprovalStatus, quickDealPlanApprovalAction } from './http/dealApproval.function';
 export { generateDealDocument, downloadDealDocument } from './http/dealDocuments.function';
 export {
   getDealSignatureOptions,
