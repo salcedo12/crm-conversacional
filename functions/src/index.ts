@@ -163,7 +163,7 @@ export {
 } from './http/leadForms.function';
 export { getAdvisorReports } from './http/advisorReports.function';
 export { getWeeklyFollowUpReport } from './http/weeklyFollowUpReport.function';
-export { getSalesCommissionReport, saveSalesReportDocument, deleteSalesReportVersion } from './http/salesReports.function';
+export { getSalesCommissionReport, saveSalesReportDocument, deleteSalesReportVersion, getSalesReportDocument } from './http/salesReports.function';
 export {
   syncLeadToSmartHomeCallable as syncLeadToSmartHome,
   listSmartHomeAdvisors,

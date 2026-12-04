@@ -65,7 +65,7 @@ export function DealSignatureStatus({ companyId, deal, canManage, onChanged, onV
   };
 
   return (
-    <div className="mt-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 sm:rounded-md sm:px-2.5 sm:py-2">
+    <div className="mt-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 sm:rounded-md sm:px-2.5 sm:py-2 min-w-0 max-w-full">
       <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
         <PenLine size={11} /> Firma digital
       </p>
@@ -74,19 +74,19 @@ export function DealSignatureStatus({ companyId, deal, canManage, onChanged, onV
         const st = STATUS[doc.signatureStatus] ?? STATUS.generado;
         const sig = doc.signature;
         return (
-          <div key={doc.kind} className="mb-2 rounded border border-zinc-800/80 px-2 py-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold text-zinc-200">{LABELS[doc.kind]} · v{doc.version}</p>
-              <span className={`rounded-full border px-2 py-0.5 text-[10px] ${st.cls}`}>{st.label}</span>
+          <div key={doc.kind} className="mb-2 rounded border border-zinc-800/80 px-2 py-1.5 min-w-0 max-w-full">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <p className="text-[11px] font-semibold text-zinc-200 truncate">{LABELS[doc.kind]} · v{doc.version}</p>
+              <span className={`rounded-full border px-2 py-0.5 text-[10px] shrink-0 ${st.cls}`}>{st.label}</span>
             </div>
             {sig && (
-              <ul className="mt-1 space-y-0.5">
+              <ul className="mt-1 space-y-0.5 min-w-0">
                 {[...sig.signers].sort((a, b) => a.iteration - b.iteration).map((s) => (
-                  <li key={`${s.source}-${s.refId}`} className="flex min-h-[36px] items-center justify-between gap-2 text-xs sm:min-h-0 sm:text-[11px]">
-                    <span className={`flex min-w-0 items-center gap-1 ${s.signed ? 'text-emerald-300' : 'text-zinc-400'}`}>
-                      {s.signed ? <CheckCircle2 size={11} /> : <Clock size={11} />}
+                  <li key={`${s.source}-${s.refId}`} className="flex min-h-[36px] items-center justify-between gap-2 text-xs sm:min-h-0 sm:text-[11px] min-w-0">
+                    <span className={`flex min-w-0 items-center gap-1 flex-1 overflow-hidden ${s.signed ? 'text-emerald-300' : 'text-zinc-400'}`}>
+                      {s.signed ? <CheckCircle2 size={11} className="shrink-0" /> : <Clock size={11} className="shrink-0" />}
                       <span className="truncate">{s.name}</span>
-                      <span className="shrink-0 text-zinc-600">· {s.typeSign}</span>
+                      <span className="truncate text-zinc-500 text-[10px] min-w-0">· {s.typeSign}</span>
                     </span>
                     {canManage && !s.signed && pending(doc.signatureStatus) && s.docublockSignerId && (
                       <button type="button" disabled={!!busy} onClick={() => run(`re-${doc.kind}-${s.refId}`, () => resendDealSignature(companyId, deal.id, doc.kind, s.docublockSignerId!), `Invitación reenviada a ${s.name}`)}

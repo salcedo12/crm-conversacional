@@ -2,7 +2,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { Timestamp } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { db } from '../lib/admin';
-import { requireAuth, requireRole, assertCompany, ADMIN_ROLES } from '../lib/authContext';
+import { requireAuth, requireRole, assertCompany, ADMIN_ROLES, WRITE_ROLES } from '../lib/authContext';
 import {
   getSmartHomeSales,
   getSmartHomeProjects,
@@ -462,13 +462,20 @@ const SaveDocumentSchema = z.object({
   referralName: z.string().optional(),
   createdByName: z.string().optional(),
   documentUrl: z.string().optional().nullable(),
+  landValue: z.number().optional(),
+  lotNumber: z.string().optional(),
+  sectorStage: z.string().optional(),
+  projectName: z.string().optional(),
+  area: z.union([z.string(), z.number()]).optional(),
+  discount: z.number().optional(),
+  commissions: z.any().optional(),
 });
 
 export const saveSalesReportDocument = onCall({ region: 'us-central1' }, async (request) => {
   const auth = requireAuth(request);
   const input = SaveDocumentSchema.parse(request.data);
   assertCompany(auth, input.companyId);
-  requireRole(auth, ADMIN_ROLES);
+  requireRole(auth, WRITE_ROLES);
 
   try {
     const docRef = db.doc(`companies/${input.companyId}/sales_reports/${input.saleId}`);
@@ -512,6 +519,13 @@ export const saveSalesReportDocument = onCall({ region: 'us-central1' }, async (
       createdDateStr,
       createdByUid: auth.uid,
       createdByName,
+      ...(input.landValue !== undefined ? { landValue: input.landValue } : {}),
+      ...(input.lotNumber !== undefined ? { lotNumber: input.lotNumber } : {}),
+      ...(input.sectorStage !== undefined ? { sectorStage: input.sectorStage } : {}),
+      ...(input.projectName !== undefined ? { projectName: input.projectName } : {}),
+      ...(input.area !== undefined ? { area: input.area } : {}),
+      ...(input.discount !== undefined ? { discount: input.discount } : {}),
+      ...(input.commissions !== undefined ? { commissions: input.commissions } : {}),
     };
 
     const updatedHistory = [newVersion, ...existingHistory];
@@ -537,9 +551,35 @@ export const saveSalesReportDocument = onCall({ region: 'us-central1' }, async (
       history: updatedHistory,
       updatedAt: now,
       updatedBy: auth.uid,
+      ...(input.landValue !== undefined ? { landValue: input.landValue } : {}),
+      ...(input.lotNumber !== undefined ? { lotNumber: input.lotNumber } : {}),
+      ...(input.sectorStage !== undefined ? { sectorStage: input.sectorStage } : {}),
+      ...(input.projectName !== undefined ? { projectName: input.projectName } : {}),
+      ...(input.area !== undefined ? { area: input.area } : {}),
+      ...(input.discount !== undefined ? { discount: input.discount } : {}),
+      ...(input.commissions !== undefined ? { commissions: input.commissions } : {}),
     };
 
     await docRef.set(dataToSave, { merge: true });
+
+    // También sincronizar metadatos en companies/{companyId}/deals/{saleId} si existe
+    try {
+      const dealRef = db.doc(`companies/${input.companyId}/deals/${input.saleId}`);
+      const dealSnap = await dealRef.get();
+      if (dealSnap.exists) {
+        await dealRef.set(
+          {
+            salesReportGeneratedAt: now.toMillis(),
+            salesReportGeneratedDateStr: createdDateStr,
+            salesReportVersionCount: updatedHistory.length,
+            salesReportLastCreatedBy: createdByName,
+          },
+          { merge: true }
+        );
+      }
+    } catch (dealErr) {
+      // Ignorar si no es un deal o falla silenciosamente
+    }
 
     return {
       ok: true,
@@ -552,6 +592,28 @@ export const saveSalesReportDocument = onCall({ region: 'us-central1' }, async (
   } catch (err) {
     logger.error('[saveSalesReportDocument] error:', { error: err instanceof Error ? err.message : String(err) });
     throw new HttpsError('internal', 'Error guardando el documento del reporte de venta.');
+  }
+});
+
+const GetDocumentSchema = z.object({
+  companyId: z.string().min(1),
+  saleId: z.string().min(1),
+});
+
+export const getSalesReportDocument = onCall({ region: 'us-central1' }, async (request) => {
+  const auth = requireAuth(request);
+  const input = GetDocumentSchema.parse(request.data);
+  assertCompany(auth, input.companyId);
+  requireRole(auth, WRITE_ROLES);
+
+  try {
+    const docRef = db.doc(`companies/${input.companyId}/sales_reports/${input.saleId}`);
+    const snap = await docRef.get();
+    if (!snap.exists) return { exists: false, data: null };
+    return { exists: true, data: snap.data() };
+  } catch (err) {
+    logger.error('[getSalesReportDocument] error:', { error: err instanceof Error ? err.message : String(err) });
+    throw new HttpsError('internal', 'Error consultando el reporte de venta.');
   }
 });
 

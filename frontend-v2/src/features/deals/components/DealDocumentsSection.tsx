@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Eye, FileText, Loader2 } from 'lucide-react';
+import { Download, Eye, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import {
   downloadDealDocument,
   fetchDealDocumentPdf,
@@ -9,6 +9,7 @@ import {
 } from '../services/deals.service';
 import { DealDocumentPreview } from './DealDocumentPreview';
 import { DealSignatureStatus } from './DealSignatureStatus';
+import { DealSalesReportModal } from './DealSalesReportModal';
 import { dealActionCls } from './DealSheet';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole } from '@/features/auth/types';
@@ -23,15 +24,22 @@ const LABELS: Record<DealDocumentKind, string> = {
  * los mismos datos de la última preventa), verlos aquí mismo o descargarlos en Word.
  */
 export function DealDocumentsSection({ companyId, deal, onChanged }: { companyId: string; deal: DealSummary; onChanged: () => void }) {
-  const { role, platformAdmin } = useAuth();
+  const { role, platformAdmin, profile, user } = useAuth();
   // Los asesores solo pueden ver los contratos; descargarlos (PDF o Word) es de administradores.
   const canDownload = platformAdmin || isAdminRole(role);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ title: string; kind: DealDocumentKind; version: number; pdf: { fileName: string; blob: Blob } } | null>(null);
+  const [showSalesReport, setShowSalesReport] = useState(false);
   const documents = deal.documents ?? [];
   const hasPreventa = documents.some((d) => d.kind === 'preventa');
   const canGeneratePreventa = deal.status === 'plan_listo';
+  const canGenerateSalesReport =
+    deal.status === 'preventa_en_firma' ||
+    deal.status === 'preventa_firmada' ||
+    deal.status === 'promesa_en_firma' ||
+    deal.status === 'promesa_firmada' ||
+    Boolean(documents.length > 0);
 
   if (!canGeneratePreventa && !documents.length) return null;
 
@@ -65,9 +73,20 @@ export function DealDocumentsSection({ companyId, deal, onChanged }: { companyId
 
   return (
     <div className="mt-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 sm:rounded-md sm:px-2.5 sm:py-2">
-      <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-        <FileText size={11} /> Documentos
-      </p>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          <FileText size={11} /> Documentos
+        </p>
+        {canGenerateSalesReport && (
+          <button
+            type="button"
+            onClick={() => setShowSalesReport(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/20 transition"
+          >
+            <FileSpreadsheet size={11} className="text-emerald-400" /> Generar reporte de venta
+          </button>
+        )}
+      </div>
       {documents.length > 0 && (
         <ul className="mb-2 space-y-1">
           {[...documents].reverse().map((d) => (
@@ -124,6 +143,15 @@ export function DealDocumentsSection({ companyId, deal, onChanged }: { companyId
       {error && <p className="mt-1.5 text-[11px] text-red-300">{error}</p>}
       <DealSignatureStatus companyId={companyId} deal={deal} canManage={canDownload} onChanged={onChanged} onViewSigned={viewSigned} />
       {preview && <DealDocumentPreview title={preview.title} pdf={preview.pdf} onDownloadWord={canDownload ? () => downloadDealDocument(companyId, deal.id, preview.kind, preview.version) : undefined} onClose={() => setPreview(null)} />}
+      {showSalesReport && (
+        <DealSalesReportModal
+          deal={deal}
+          companyId={companyId}
+          currentUserName={profile?.displayName || user?.displayName || user?.email || deal.advisorName || 'Asesor'}
+          onClose={() => setShowSalesReport(false)}
+          onSaved={onChanged}
+        />
+      )}
     </div>
   );
 }
