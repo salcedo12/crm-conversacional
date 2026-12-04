@@ -9,7 +9,7 @@ import {
   userRoleName,
   DOCUBLOCK_ORGANIZATION_ID,
 } from './docublock.logic';
-import { signatureDealStatus } from '../../modules/deals/dealSignature.logic';
+import { signatureDealStatus, formatSignatureStopActivity } from '../../modules/deals/dealSignature.logic';
 import { tramiteFields } from '../../modules/inventory/inventory.logic';
 import type { ClientProfile, DealDocument } from '../../modules/deals/deals.types';
 
@@ -118,4 +118,67 @@ test('país: DocuBlock lo pide como abreviatura ("CO")', async () => {
   expect(countryCode('españa', countries)).toBe('ES');
   expect(countryCode(undefined, countries)).toBe('CO');
   expect(countryCode('Narnia', countries)).toBe('CO');
+});
+
+test('formatSignatureStopActivity: mensajes claros al anular, rechazar o vencer sin tecnicismos', () => {
+  expect(formatSignatureStopActivity({
+    status: 'anulado',
+    documentLabel: 'Preventa',
+    version: 1,
+    source: 'docublock',
+    hasPendingOthers: false,
+    lotReturnedToReserve: true,
+  })).toEqual({
+    title: 'Preventa: documento anulado en DocuBlock',
+    lines: [
+      'Versión 1 · El proceso de firma fue cancelado directamente en DocuBlock',
+      'Sin firmas activas · El lote volvió a reserva (NEGOCIACIÓN) y ya puedes enviar una nueva versión',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'anulado',
+    documentLabel: 'Promesa',
+    version: 2,
+    source: 'crm',
+    reason: 'Error en el correo del comprador',
+    hasPendingOthers: true,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Promesa: documento anulado en el CRM',
+    lines: [
+      'Versión 2 · Motivo: Error en el correo del comprador',
+      'Otros documentos siguen pendientes de firma · El lote continúa en TRÁMITE',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'rechazado',
+    documentLabel: 'Preventa',
+    version: 1,
+    source: 'docublock',
+    signerEmail: 'comprador@correo.com',
+    hasPendingOthers: false,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Preventa: firma rechazada',
+    lines: [
+      'Versión 1 · comprador@correo.com rechazó firmar el documento en DocuBlock',
+      'Ya puedes enviar una nueva versión a firma si lo necesitas',
+    ],
+  });
+
+  expect(formatSignatureStopActivity({
+    status: 'vencido',
+    documentLabel: 'Otrosí No. 1',
+    source: 'docublock',
+    hasPendingOthers: false,
+    lotReturnedToReserve: false,
+  })).toEqual({
+    title: 'Otrosí No. 1: enlace de firma vencido',
+    lines: [
+      'El plazo para firmar venció sin completarse en DocuBlock',
+      'Ya puedes enviar una nueva versión a firma si lo necesitas',
+    ],
+  });
 });
