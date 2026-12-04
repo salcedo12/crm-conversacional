@@ -13,6 +13,7 @@ export type DealActivityEvent =
   | 'attachment_uploaded'
   | 'attachment_deleted'
   | 'cancelled'
+  | 'deleted'
   | 'sent_to_signature'
   | 'signature_update'
   | 'advisor_reassigned'

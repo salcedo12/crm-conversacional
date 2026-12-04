@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CRM Conversacional 360° & Protocolo Meraki (Web + React Native Play Store)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Mermaid.js -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      themeVariables: {
+        primaryColor: '#e0e7ff',
+        primaryTextColor: '#1e1b4b',
+        primaryBorderColor: '#6366f1',
+        lineColor: '#4f46e5',
+        secondaryColor: '#fef3c7',
+        tertiaryColor: '#f1f5f9'
+      }
+    });
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen">
+
+  <!-- Header Ejecutivo -->
+  <header class="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-900 text-white shadow-xl border-b border-indigo-500/20">
+    <div class="max-w-7xl mx-auto px-6 py-8">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2 mb-2 flex-wrap">
+            <span class="px-3 py-1 bg-indigo-500/30 border border-indigo-400/40 rounded-full text-xs font-semibold uppercase tracking-wider text-indigo-300">
+              <i class="fa-solid fa-microchip mr-1"></i> CRM Conversacional 360°
+            </span>
+            <span class="px-3 py-1 bg-emerald-500/30 border border-emerald-400/40 rounded-full text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              <i class="fa-solid fa-database mr-1"></i> 12,664 Leads SmartHome
+            </span>
+            <span class="px-3 py-1 bg-sky-500/30 border border-sky-400/40 rounded-full text-xs font-semibold uppercase tracking-wider text-sky-300">
+              <i class="fa-brands fa-google-play mr-1"></i> React Web + Play Store
+            </span>
+          </div>
+          <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight text-white">
+            Plan Maestro CRM Meraki: Protocolo, Ficha Técnica & Migración SmartHome
+          </h1>
+          <p class="text-slate-300 mt-2 text-sm md:text-base max-w-3xl">
+            Protocolo de IA dual, seguimiento activo de asesores, reasignación a los 30 min, motor de bloqueo en 1h con evidencias, exclusividad de contactos, muro de privacidad, buscador de bases con exportación a Excel y migración de 12,664 leads.
+          </p>
+        </div>
+        <div class="flex items-center gap-3">
+          <button onclick="window.print()" class="px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-sm font-medium transition flex items-center gap-2 text-white">
+            <i class="fa-solid fa-print"></i> Imprimir / Guardar PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Métricas Clave de Operación -->
+  <section class="max-w-7xl mx-auto px-6 -mt-6">
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div class="bg-white rounded-2xl p-5 shadow-lg border border-slate-200/80 flex items-start gap-4">
+        <div class="w-12 h-12 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center text-xl shrink-0">
+          <i class="fa-solid fa-database"></i>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Base Histórica</p>
+          <h3 class="text-xl font-bold text-slate-900 mt-0.5">12,664 Leads</h3>
+          <p class="text-xs text-slate-500 mt-1">Con proyectos, sectores, fuentes y bitácoras.</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 shadow-lg border border-slate-200/80 flex items-start gap-4">
+        <div class="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl shrink-0">
+          <i class="fa-solid fa-magnifying-glass"></i>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Búsqueda Telefónica</p>
+          <h3 class="text-xl font-bold text-slate-900 mt-0.5">1 Sola Lectura</h3>
+          <p class="text-xs text-slate-500 mt-1">Índice B-Tree en Firestore: $0.00000038 USD.</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 shadow-lg border border-slate-200/80 flex items-start gap-4">
+        <div class="w-12 h-12 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl shrink-0">
+          <i class="fa-solid fa-file-excel"></i>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Descarga de Bases</p>
+          <h3 class="text-xl font-bold text-slate-900 mt-0.5">Excel & CSV</h3>
+          <p class="text-xs text-slate-500 mt-1">Filtros por asesor, proyecto, ciclo y fuente.</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 shadow-lg border border-slate-200/80 flex items-start gap-4">
+        <div class="w-12 h-12 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center text-xl shrink-0">
+          <i class="fa-solid fa-lock"></i>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">SLA & Disciplina</p>
+          <h3 class="text-xl font-bold text-slate-900 mt-0.5">30m / 1 hora</h3>
+          <p class="text-xs text-slate-500 mt-1">Reasignación pre-cita y bloqueo post-cita por ficha.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Contenedor Principal -->
+  <main class="max-w-7xl mx-auto px-6 py-10 space-y-12">
+
+    <!-- SECCIÓN NUEVA: MÓDULO DE BÚSQUEDA AVANZADA & DESCARGA DE EXCEL (FILTROS SMARTHOME) -->
+    <section class="bg-white rounded-3xl p-8 shadow-xl border border-slate-200">
+      <div class="border-b border-slate-100 pb-5 mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <span class="text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-3 py-1 rounded-full">Motor de Exportación Inteligente</span>
+          <h2 class="text-2xl font-black text-slate-900 mt-2">Buscador Avanzado & Descargador de Bases en Excel / CSV</h2>
+          <p class="text-sm text-slate-500 mt-1">Con los mismos filtros analíticos de SmartHome + selección por asesores y estado de inmueble.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs bg-emerald-50 text-emerald-700 font-bold px-3 py-1 rounded-xl border border-emerald-200 flex items-center gap-1.5">
+            <i class="fa-solid fa-file-excel"></i> Exportación Nativa .xlsx
+          </span>
+        </div>
+      </div>
+
+      <!-- Mockup Visual del Panel de Filtros y Descarga -->
+      <div class="bg-slate-900 rounded-3xl p-6 text-white shadow-2xl border border-slate-800">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+          <!-- Campo Búsqueda Directa -->
+          <div class="md:col-span-2">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Buscar Contacto / Teléfono</label>
+            <div class="relative">
+              <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-500 text-sm"></i>
+              <input type="text" placeholder="Inmueble, teléfono (+57...), correo, cédula o nombre..." class="w-full bg-slate-800 border border-slate-700 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500">
+            </div>
+            <span class="text-[10px] text-emerald-400 mt-1 block"><i class="fa-solid fa-bolt mr-1"></i> Búsqueda instantánea indexada en Firestore (1 lectura)</span>
+          </div>
+
+          <!-- Rango Fechas -->
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Fecha Creación (Desde)</label>
+            <input type="date" value="2024-10-31" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Fecha Creación (Hasta)</label>
+            <input type="date" value="2026-10-19" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+          </div>
+        </div>
+
+        <!-- Bloque de Filtros por Categorías -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 text-xs">
+          
+          <!-- Columna 1: Proyectos y Sectores Meraki -->
+          <div class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60">
+            <h5 class="font-bold text-indigo-300 mb-2.5 flex items-center gap-1.5 uppercase text-[11px] tracking-wider">
+              <i class="fa-solid fa-tree-city"></i> Proyectos & Sectores
+            </h5>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-slate-300 text-[11px]">
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-indigo-600"> <strong>Cañón de Arizona</strong></label>
+              <div class="pl-4 space-y-1 text-slate-400">
+                <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded"> San Francisco</label>
+                <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded"> Las Vegas</label>
+                <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded"> Colorado / Texas / Los Ángeles</label>
+              </div>
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-indigo-600"> <strong>Río Claro</strong> (Lagunilla / Medina)</label>
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-indigo-600"> <strong>Laguna Mar</strong> (Canarias / Santorini)</label>
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-indigo-600"> <strong>Sobre Montañas</strong> (17 Aldeas)</label>
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-indigo-600"> <strong>Llano Grande</strong> (Santa Helena, Guatapé, Poblado...)</label>
+            </div>
+          </div>
+
+          <!-- Columna 2: Asesores Comerciales -->
+          <div class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60">
+            <h5 class="font-bold text-amber-300 mb-2.5 flex items-center gap-1.5 uppercase text-[11px] tracking-wider">
+              <i class="fa-solid fa-user-tie"></i> Asesores Asignados
+            </h5>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-slate-300 text-[11px]">
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-amber-600"> <strong>Todos los Asesores</strong></label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Adriana Montaña</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Oscar Narváez</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Juan Pérez</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Claudia Méndez</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Asesores de Sala de Ventas</label>
+            </div>
+          </div>
+
+          <!-- Columna 3: Ciclo de Venta & Etapa -->
+          <div class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60">
+            <h5 class="font-bold text-emerald-300 mb-2.5 flex items-center gap-1.5 uppercase text-[11px] tracking-wider">
+              <i class="fa-solid fa-arrows-spin"></i> Ciclo de Venta
+            </h5>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-slate-300 text-[11px]">
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-emerald-600"> <strong>Todos los Ciclos</strong></label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> CAPTACIÓN</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> LÍNEA / SEGUIMIENTO</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> CIERRE / CITA</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> CANCELADO (Sin presupuesto)</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> DESISTIMIENTO 2.0</label>
+            </div>
+          </div>
+
+          <!-- Columna 4: Fuentes de Captación -->
+          <div class="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60">
+            <h5 class="font-bold text-sky-300 mb-2.5 flex items-center gap-1.5 uppercase text-[11px] tracking-wider">
+              <i class="fa-solid fa-bullhorn"></i> Fuente de Captación
+            </h5>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-slate-300 text-[11px]">
+              <label class="flex items-center gap-2"><input type="checkbox" checked class="rounded text-sky-600"> <strong>Todas las Fuentes</strong></label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> WhatsApp IA / AsinproIA</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Facebook Leads Ad</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Corferias (2024 / 2025 / 2026)</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Ferias Bancolombia / Camacol</label>
+              <label class="flex items-center gap-2"><input type="checkbox" class="rounded"> Referidos / Base Externa</label>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Barra Inferior de Acción y Descarga -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-slate-800">
+          <div class="flex items-center gap-2">
+            <span class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span class="text-xs text-slate-300">Total de registros encontrados: <strong class="text-white font-mono text-sm">1,482 Leads</strong></span>
+          </div>
+
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <button class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md">
+              <i class="fa-solid fa-bolt"></i> Generar Datos
+            </button>
+            <button class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md">
+              <i class="fa-solid fa-file-excel"></i> Descargar Excel (.xlsx)
+            </button>
+            <button class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-700">
+              <i class="fa-solid fa-file-csv"></i> Descargar CSV
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- SECCIÓN: MOCKUP VISUAL DE LA FICHA TÉCNICA (WEB Y MÓVIL) -->
+    <section class="bg-white rounded-3xl p-8 shadow-xl border border-slate-200">
+      <div class="border-b border-slate-100 pb-5 mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <span class="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full">Diseño de Interfaz Aprobado</span>
+          <h2 class="text-2xl font-black text-slate-900 mt-2">Mockup Visual: Ficha Técnica en Web y Móvil</h2>
+          <p class="text-sm text-slate-500 mt-1">El formulario estricto que desbloquea al asesor al adjuntar prueba de asistencia y fecha futura.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs bg-rose-50 text-rose-700 font-bold px-3 py-1 rounded-xl border border-rose-200 flex items-center gap-1.5">
+            <i class="fa-solid fa-stopwatch"></i> SLA: 60 minutos límite
+          </span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <!-- Mockup Web (Panel Escritorio React) - 7 columnas -->
+        <div class="lg:col-span-7 bg-slate-900 rounded-3xl p-6 text-white shadow-2xl border border-slate-800">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+            <div class="flex items-center gap-3">
+              <span class="w-3 h-3 rounded-full bg-rose-500"></span>
+              <span class="w-3 h-3 rounded-full bg-amber-500"></span>
+              <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
+              <span class="text-xs font-mono text-slate-400 ml-2">Ficha Técnica &bull; CRM Meraki Web</span>
+            </div>
+            <span class="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 px-2.5 py-1 rounded-lg">Cita #M-8492</span>
+          </div>
+
+          <div class="bg-slate-800/80 rounded-2xl p-4 mb-5 border border-slate-700/60 flex items-center justify-between flex-wrap gap-3">
+            <div>
+              <h4 class="font-bold text-white text-base">Carlos Alberto Mendoza</h4>
+              <p class="text-xs text-slate-300 mt-0.5"><i class="fa-solid fa-phone mr-1 text-emerald-400"></i> +57 310 456 7890 &bull; <i class="fa-solid fa-building mr-1 text-indigo-400"></i> Cañón de Arizona (San Francisco)</p>
+            </div>
+            <div class="text-right">
+              <span class="text-xs text-slate-400">Asesor:</span>
+              <span class="text-xs font-semibold text-white block">Juan Pérez</span>
+            </div>
+          </div>
+
+          <div class="mb-5">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">1. ¿El cliente asistió a la cita / llamada?</label>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="bg-emerald-600/20 border-2 border-emerald-500 text-emerald-300 rounded-xl p-3 text-center cursor-pointer flex items-center justify-center gap-2 font-bold text-sm">
+                <i class="fa-solid fa-circle-check text-emerald-400"></i> SÍ ASISTIÓ
+              </div>
+              <div class="bg-slate-800 border border-slate-700 text-slate-400 rounded-xl p-3 text-center cursor-pointer flex items-center justify-center gap-2 text-sm opacity-60">
+                <i class="fa-solid fa-circle-xmark"></i> NO ASISTIÓ (NO-SHOW)
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-5">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">2. Evidencia Obligatoria (Pantallazo con hora visible)</label>
+            <div class="border-2 border-dashed border-indigo-500/40 bg-indigo-950/20 rounded-2xl p-4 text-center">
+              <div class="flex items-center justify-center gap-3">
+                <i class="fa-solid fa-file-image text-2xl text-emerald-400"></i>
+                <div class="text-left">
+                  <span class="text-xs font-semibold text-white block">captura_meet_19oct_1502.png</span>
+                  <span class="text-[11px] text-emerald-400"><i class="fa-solid fa-check-double mr-1"></i> Imagen verificada (Hora visible: 15:02 PM)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-5">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">3. Conclusión Obligatoria (Próximo Paso con Fecha)</label>
+            <div class="space-y-2">
+              <div class="bg-slate-800/90 border border-indigo-500/60 rounded-xl p-3 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <input type="radio" checked name="c1" class="text-indigo-600 focus:ring-0">
+                  <span class="text-xs font-bold text-white"><i class="fa-solid fa-house-chimney text-amber-400 mr-1.5"></i> Visita a Terreno (Sala de Ventas)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white font-mono">25/10/2026</span>
+                  <span class="text-xs bg-slate-900 border border-slate-700 px-2 py-1 rounded text-white font-mono">10:00 AM</span>
+                </div>
+              </div>
+              <div class="bg-slate-800/40 border border-slate-700/60 rounded-xl p-3 flex items-center justify-between opacity-60">
+                <div class="flex items-center gap-2.5">
+                  <input type="radio" name="c1" class="text-indigo-600 focus:ring-0">
+                  <span class="text-xs text-slate-300"><i class="fa-solid fa-phone text-blue-400 mr-1.5"></i> Próxima Llamada de Seguimiento</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button class="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl text-sm transition shadow-lg flex items-center justify-center gap-2">
+            <i class="fa-solid fa-floppy-disk"></i> Guardar Ficha & Mantener Asignación Activa
+          </button>
+        </div>
+
+        <!-- Mockup Móvil (React Native en Play Store) - 5 columnas -->
+        <div class="lg:col-span-5 flex justify-center">
+          <div class="w-[320px] bg-black rounded-[42px] p-3.5 shadow-2xl border-4 border-slate-800">
+            <div class="w-28 h-4 bg-slate-800 rounded-full mx-auto mb-3"></div>
+            <div class="bg-slate-900 rounded-[32px] p-4 text-white min-h-[560px] flex flex-col justify-between border border-slate-800">
+              <div>
+                <div class="flex items-center justify-between mb-3">
+                  <span class="text-xs font-bold text-indigo-400"><i class="fa-solid fa-chevron-left mr-1"></i> Ficha Cita</span>
+                  <span class="text-[10px] bg-rose-500/20 text-rose-300 border border-rose-400/40 px-2 py-0.5 rounded-full font-bold">52 min restantes</span>
+                </div>
+                <div class="bg-slate-800 p-3 rounded-xl mb-3 border border-slate-700">
+                  <h5 class="text-xs font-bold text-white">Carlos Mendoza</h5>
+                  <p class="text-[11px] text-slate-400">+57 310 456 7890 &bull; Meraki</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 mb-3">
+                  <div class="bg-emerald-600/30 border border-emerald-500 text-emerald-300 text-center py-2 rounded-lg text-xs font-bold">
+                    ✓ Asistió
+                  </div>
+                  <div class="bg-slate-800 text-slate-500 text-center py-2 rounded-lg text-xs">
+                    ✗ No Asistió
+                  </div>
+                </div>
+                <div class="bg-slate-800/80 border border-dashed border-indigo-400/50 rounded-xl p-2.5 text-center mb-3">
+                  <i class="fa-solid fa-camera text-indigo-400 text-lg mb-1"></i>
+                  <span class="text-[11px] text-slate-300 block font-medium">Subir Pantallazo / Tomar Foto</span>
+                  <span class="text-[9px] text-emerald-400 font-bold block mt-0.5">✓ captura_meet.jpg (Adjunta)</span>
+                </div>
+                <div class="space-y-1.5 mb-3 text-[11px]">
+                  <div class="bg-slate-800 border border-indigo-500 p-2 rounded-lg flex items-center justify-between">
+                    <span>🏡 Visita Terreno</span>
+                    <span class="font-mono text-indigo-300 text-[10px]">25 Oct, 10:00 AM</span>
+                  </div>
+                </div>
+              </div>
+              <button class="w-full py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold text-center shadow-md">
+                Guardar y Desbloquear
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="bg-slate-900 border-t border-slate-800 text-slate-400 py-6 text-center text-xs">
+    <p>Documento de Especificación Operativa & Arquitectura CRM Conversacional &bull; Generado para Revisión de Dirección Comercial</p>
+  </footer>
+
+</body>
+</html>

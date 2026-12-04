@@ -50,6 +50,7 @@ export {
   downloadDealAttachment,
   deleteDealAttachment,
   cancelDeal,
+  deleteDraftDeal,
   listDealActivity,
   reassignDealAdvisor,
   setDealBenefitExemption,

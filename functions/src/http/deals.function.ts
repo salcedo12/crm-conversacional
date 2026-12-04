@@ -1019,6 +1019,139 @@ export const cancelDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, 
   return { ok: true as const };
 });
 
+// ─── Borrar borrador ─────────────────────────────────────────────────────────
+
+const DeleteDraftDealSchema = z.object({
+  companyId: z.string().min(1),
+  dealId:    z.string().min(1),
+});
+
+function collectDealStoragePaths(deal: Partial<Deal>): string[] {
+  const paths: Array<string | undefined | null> = [];
+  for (const doc of deal.documents ?? []) {
+    paths.push(
+      doc.docxStoragePath,
+      doc.dataStoragePath,
+      doc.pdfStoragePath,
+      doc.signedPdfStoragePath,
+      doc.docxStoragePath ? doc.docxStoragePath.replace(/\.docx$/, '.pdf') : null,
+    );
+  }
+  for (const extra of deal.extraSignatures ?? []) {
+    paths.push(extra.pdfStoragePath, extra.signedPdfStoragePath);
+  }
+  for (const att of deal.attachments ?? []) {
+    paths.push(att.storagePath);
+  }
+  return Array.from(new Set(paths.filter((p): p is string => Boolean(p))));
+}
+
+/**
+ * Elimina definitivamente un negocio previo a firma (`borrador` o `plan_listo`).
+ * Libera el lote si estaba apartado por este negocio, cancela aprobaciones
+ * pendientes y limpia archivos de Storage que no estén referenciados por otros negocios.
+ */
+export const deleteDraftDeal = onCall({ region: 'us-central1', timeoutSeconds: 60 }, async (request) => {
+  const ctx = requireAuth(request);
+  requireRole(ctx, WRITE_ROLES);
+  const data = parseInput(DeleteDraftDealSchema, request.data, 'borrar el negocio');
+  assertCompany(ctx, data.companyId);
+
+  const { ref, deal } = await loadDeal(ctx, data.companyId, data.dealId);
+  if (!EDITABLE_STATUSES.includes(deal.status)) {
+    throw new HttpsError('failed-precondition', 'Solo se pueden borrar negocios en borrador o plan listo.');
+  }
+
+  const hasSignedOrPending = [
+    ...(deal.documents ?? []).map((d) => d.signatureStatus),
+    ...(deal.extraSignatures ?? []).map((e) => e.signatureStatus),
+  ].some((status) => status === 'firmado' || isPendingSignature(status));
+  if (hasSignedOrPending) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Este negocio tiene documentos firmados o en firma; anúlalo en lugar de borrarlo.',
+    );
+  }
+
+  const now = Timestamp.now();
+  const actor = await userDisplayName(data.companyId, ctx.uid);
+
+  if (deal.lot) {
+    await releaseLot(deal.lot.inventoryLotId, deal.id, actor)
+      .catch((err) => logger.warn('[Deals] No se pudo liberar el lote al borrar borrador', { dealId: deal.id, error: String(err) }));
+  }
+
+  // Solo borramos archivos en Storage si ningún otro negocio del mismo lead los reutiliza.
+  const ownPaths = collectDealStoragePaths(deal);
+  if (ownPaths.length > 0) {
+    const otherDealsSnap = await dealsCol(data.companyId).where('leadId', '==', deal.leadId).get();
+    const sharedPaths = new Set<string>();
+    for (const otherDoc of otherDealsSnap.docs) {
+      if (otherDoc.id === deal.id) continue;
+      for (const p of collectDealStoragePaths(otherDoc.data() as Partial<Deal>)) {
+        sharedPaths.add(p);
+      }
+    }
+    const dealPrefix = `companies/${data.companyId}/deals/${deal.id}/`;
+    const bucket = storage.bucket();
+    await Promise.all(
+      ownPaths
+        .filter((p) => p.startsWith(dealPrefix) && !sharedPaths.has(p))
+        .map((filePath) =>
+          bucket.file(filePath).delete({ ignoreNotFound: true }).catch((err) =>
+            logger.warn('[Deals] No se pudo eliminar archivo de Storage al borrar borrador', { dealId: deal.id, filePath, error: String(err) }),
+          ),
+        ),
+    );
+  }
+
+  const deleteLines = [
+    ...(deal.buyerNames?.length ? [`Compradores: ${deal.buyerNames.join(', ')}`] : []),
+    ...(deal.lot
+      ? [`Lote liberado: ${deal.lot.sector} · Lote ${deal.lot.lotNumber}${deal.lot.lotCode ? ` (${deal.lot.lotCode})` : ''}`]
+      : ['Sin lote asignado']),
+  ];
+
+  const batch = db.batch();
+  batch.delete(ref);
+  if (deal.planApproval?.status === 'pending' && deal.planApproval.id) {
+    const apprRef = db.collection('companies').doc(data.companyId).collection('dealApprovals').doc(deal.planApproval.id);
+    batch.set(apprRef, {
+      status: 'cancelled',
+      resolvedAt: now,
+      resolvedBy: actor.name,
+      responseNotes: 'Borrador de negocio eliminado',
+    }, { merge: true });
+  }
+  batch.set(dealActivityRef(data.companyId, deal.leadId), dealActivityDoc({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'deleted',
+    title: 'Borrador de negocio eliminado',
+    lines: deleteLines,
+    createdAt: now,
+  }));
+  await batch.commit();
+
+  await syncDealActivityToLead({
+    companyId: data.companyId,
+    leadId: deal.leadId,
+    dealId: deal.id,
+    actorId: ctx.uid,
+    actorName: actor.name,
+    event: 'deleted',
+    title: 'Borrador de negocio eliminado',
+    lines: deleteLines,
+    createdAt: now,
+  });
+
+  logger.info('[Deals] Borrador de negocio eliminado', { companyId: data.companyId, dealId: data.dealId });
+  return { ok: true as const };
+});
+
 const ListActivitySchema = z.object({
   companyId: z.string().min(1),
   dealId:    z.string().min(1),

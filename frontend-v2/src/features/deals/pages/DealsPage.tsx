@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, BadgeDollarSign, Building2, CheckCircle2, Download, FileCheck2, Filter,
-  Handshake, Loader2, MapPin, Paperclip, Phone, RefreshCw, Search, UserRound, XCircle,
+  Handshake, Loader2, MapPin, Paperclip, Phone, RefreshCw, Search, Trash2, UserRound, XCircle,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole, isViewerRole } from '@/features/auth/types';
 import {
+  canDeleteEditableDeal,
   DEAL_STATUS_LABELS,
+  deleteDraftDeal,
   listCompanyDeals,
   listInventoryProjects,
   projectName,
@@ -160,6 +162,8 @@ export function DealsPage() {
   const [shInventoryOnly, setShInventoryOnly] = useState<InventoryOnlySale[]>([]);
   const [shInventoryCheckedAt, setShInventoryCheckedAt] = useState<number | null>(null);
   const [creatingDeal, setCreatingDeal] = useState(false);
+  const [confirmDeleteDeal, setConfirmDeleteDeal] = useState<DealSummary | null>(null);
+  const [deletingDealId, setDeletingDealId] = useState<string | null>(null);
   /** Lotes DISPONIBLES por proyecto del inventario (null = no se pudo leer). */
   const [available, setAvailable] = useState<Record<string, number> | null>(null);
 
@@ -183,6 +187,27 @@ export function DealsPage() {
     const failed = crm.status === 'rejected' ? crm.reason : smartHome.status === 'rejected' ? smartHome.reason : null;
     if (failed) setError(failed instanceof Error ? failed.message : 'No se pudieron cargar los negocios.');
     setLoading(false);
+  };
+
+  const handleDeleteDraft = async (target: DealSummary) => {
+    if (!companyId || deletingDealId) return;
+    setDeletingDealId(target.id);
+    setError(null);
+    try {
+      await deleteDraftDeal(companyId, target.id);
+      setDeals((prev) => prev.filter((d) => d.id !== target.id));
+      setConfirmDeleteDeal(null);
+      if (target.lot) {
+        void listInventoryProjects(companyId)
+          .then((inv) => setAvailable(Object.fromEntries(inv.map((p) => [p.id, p.available]))))
+          .catch(() => {});
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo borrar el borrador.');
+      setConfirmDeleteDeal(null);
+    } finally {
+      setDeletingDealId(null);
+    }
   };
 
   useEffect(() => { void load(); }, [companyId]);
@@ -439,8 +464,21 @@ export function DealsPage() {
           <section className="grid grid-cols-1 gap-3 xl:grid-cols-2">
             {filtered.map((deal) => {
               const stats = supportStats(deal);
+              const canDeleteDraft = canDeleteEditableDeal(deal, readOnly);
               return (
-                <button key={deal.id} onClick={() => navigate(`/dashboard/deals/${deal.id}`)} className="w-full min-w-0 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-left transition hover:border-emerald-500/30 hover:bg-zinc-900">
+                <div
+                  key={deal.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(`/dashboard/deals/${deal.id}`)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigate(`/dashboard/deals/${deal.id}`);
+                    }
+                  }}
+                  className="w-full min-w-0 cursor-pointer overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-left transition hover:border-emerald-500/30 hover:bg-zinc-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 break-words text-sm font-bold text-zinc-100">{deal.buyerNames?.join(', ') || deal.leadName || 'Sin compradores'}</p>
@@ -458,7 +496,24 @@ export function DealsPage() {
                         )}
                       </div>
                     </div>
-                    <span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-bold ${STATUS_STYLE[deal.status]}`}>{DEAL_STATUS_LABELS[deal.status]}</span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className={`rounded-full border px-2 py-1 text-[10px] font-bold ${STATUS_STYLE[deal.status]}`}>{DEAL_STATUS_LABELS[deal.status]}</span>
+                      {canDeleteDraft && (
+                        <button
+                          type="button"
+                          title="Borrar negocio"
+                          aria-label="Borrar negocio"
+                          disabled={deletingDealId === deal.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteDeal(deal);
+                          }}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-red-500/30 bg-red-500/10 text-red-400 transition hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-300 disabled:opacity-50"
+                        >
+                          {deletingDealId === deal.id ? <Loader2 size={11} className="animate-spin" /> : <Trash2 size={11} />}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-3 grid grid-cols-1 gap-2 text-xs min-[380px]:grid-cols-[minmax(0,1.5fr)_minmax(0,0.85fr)]">
                     <div className="min-w-0 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
@@ -488,7 +543,7 @@ export function DealsPage() {
                     )}
                     <span className="rounded-full border border-zinc-700 px-2 py-1 text-zinc-400"><Paperclip size={10} className="mr-1 inline" />{deal.attachments?.length ?? 0} soportes</span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </section>
@@ -504,6 +559,70 @@ export function DealsPage() {
           onClose={() => setCreatingDeal(false)}
           onChanged={() => void load()}
         />
+      )}
+
+      {confirmDeleteDeal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => !deletingDealId && setConfirmDeleteDeal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">
+                <Trash2 size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-bold text-zinc-100">¿Borrar este negocio?</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Se eliminará permanentemente el negocio ({DEAL_STATUS_LABELS[confirmDeleteDeal.status]}) de{' '}
+                  <strong className="text-zinc-200">
+                    {confirmDeleteDeal.buyerNames?.join(', ') || confirmDeleteDeal.leadName || 'este cliente'}
+                  </strong>
+                  .
+                </p>
+                <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-xs text-zinc-300">
+                  <p className="font-semibold text-zinc-200">
+                    {projectName(confirmDeleteDeal.lot?.projectId ?? confirmDeleteDeal.projectId)}
+                  </p>
+                  <p className="mt-0.5 text-zinc-400">
+                    {confirmDeleteDeal.lot
+                      ? `${confirmDeleteDeal.lot.sector} · Lote ${confirmDeleteDeal.lot.lotNumber}${confirmDeleteDeal.lot.lotCode ? ` · Cód. ${confirmDeleteDeal.lot.lotCode}` : ''}`
+                      : 'Sin lote seleccionado'}
+                  </p>
+                  {confirmDeleteDeal.lot && (
+                    <p className="mt-1.5 text-[11px] text-amber-300">
+                      El lote volverá a quedar disponible en el inventario.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(deletingDealId)}
+                onClick={() => setConfirmDeleteDeal(null)}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingDealId)}
+                onClick={() => void handleDeleteDraft(confirmDeleteDeal)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {deletingDealId === confirmDeleteDeal.id
+                  ? <Loader2 size={13} className="animate-spin" />
+                  : <Trash2 size={13} />}
+                Borrar negocio
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

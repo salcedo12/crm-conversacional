@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Ban, Calculator, ExternalLink, Loader2, Paperclip, Plus, UserRound, Users } from 'lucide-react';
+import { AlertTriangle, Ban, Calculator, ExternalLink, Loader2, Paperclip, Plus, Trash2, UserRound, Users } from 'lucide-react';
 import type { Lead } from '@/features/inbox/types';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isAdminRole, isViewerRole } from '@/features/auth/types';
@@ -15,11 +15,13 @@ import { computeSeparationProgress, formatPesos, summarizePlan } from '../utils/
 import { isAttachmentFromOtherLot } from '../utils/documentLot';
 import {
   cancelDeal,
+  canDeleteEditableDeal,
   canEditDealBuyers,
   canEditDealConditions,
   createDeal,
   DEAL_PROJECT_OPTIONS,
   DEAL_STATUS_LABELS,
+  deleteDraftDeal,
   listLeadDeals,
   projectName,
   reassignDealAdvisor,
@@ -68,6 +70,8 @@ export function LeadDealsPanel({
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [advisorsList, setAdvisorsList] = useState<Advisor[]>([]);
   const [selectedAdvisorId, setSelectedAdvisorId] = useState<string>(lead.assignedTo || user?.uid || '');
@@ -179,6 +183,20 @@ export function LeadDealsPanel({
       setError(err instanceof Error ? err.message : 'No se pudo anular el negocio.');
     } finally {
       setCancelBusy(false);
+    }
+  };
+
+  const handleDeleteDraft = async (deal: DealSummary) => {
+    setDeleteBusy(true);
+    setError(null);
+    try {
+      await deleteDraftDeal(companyId, deal.id);
+      setDeletingId(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo borrar el borrador.');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -508,7 +526,33 @@ export function LeadDealsPanel({
                   </div>
                 </div>
               )}
-              {!readOnly && deal.status !== 'anulado' && cancelingId !== deal.id && (
+              {deletingId === deal.id && (
+                <div className="mt-2 space-y-2 rounded-lg border border-red-500/30 bg-red-500/5 p-2.5">
+                  <p className="text-[11px] font-semibold text-red-200">
+                    ¿Borrar este negocio permanentemente?
+                    {deal.lot ? ` Se liberará el lote ${deal.lot.sector} · Lote ${deal.lot.lotNumber}.` : ''}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteDraft(deal)}
+                      disabled={deleteBusy}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50 sm:min-h-0 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-[11px]"
+                    >
+                      {deleteBusy ? <Loader2 size={11} className="animate-spin" /> : <Trash2 size={11} />} Borrar negocio
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleteBusy}
+                      onClick={() => setDeletingId(null)}
+                      className="min-h-[36px] px-3 text-xs text-zinc-400 hover:text-zinc-200 sm:min-h-0 sm:px-2 sm:text-[11px]"
+                    >
+                      Volver
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!readOnly && deal.status !== 'anulado' && cancelingId !== deal.id && deletingId !== deal.id && (
                 <div className="mt-3 flex flex-wrap gap-2 sm:mt-2 sm:gap-3">
                   {canEditBuyers && (
                     <button
@@ -519,9 +563,18 @@ export function LeadDealsPanel({
                       <Users size={13} /> {deal.buyers.length ? 'Editar compradores' : 'Registrar compradores'}
                     </button>
                   )}
+                  {canDeleteEditableDeal(deal, readOnly) && (
+                    <button
+                      type="button"
+                      onClick={() => { setDeletingId(deal.id); setCancelingId(null); }}
+                      className={`${dealActionCls} font-medium text-red-400 hover:text-red-300`}
+                    >
+                      <Trash2 size={13} /> Borrar
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => { setCancelingId(deal.id); setCancelReason(''); }}
+                    onClick={() => { setCancelingId(deal.id); setDeletingId(null); setCancelReason(''); }}
                     className={`${dealActionCls} font-normal text-zinc-500 hover:text-red-300`}
                   >
                     <Ban size={13} /> Anular

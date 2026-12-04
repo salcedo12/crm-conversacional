@@ -247,6 +247,24 @@ export function canEditDealConditions(status: DealStatus, isAdmin: boolean): boo
   return true;
 }
 
+const PENDING_SIGNATURE_STATUSES = new Set(['en_firma', 'firmado_parcial']);
+
+/**
+ * Permite borrar negocios previos a firma (`borrador` o `plan_listo`) siempre que no
+ * tengan documentos firmados ni enviados a firma.
+ */
+export function canDeleteEditableDeal(
+  deal: Pick<DealSummary, 'status' | 'documents' | 'extraSignatures'>,
+  readOnly = false,
+): boolean {
+  if (readOnly) return false;
+  if (deal.status !== 'borrador' && deal.status !== 'plan_listo') return false;
+  const docs = [...(deal.documents ?? []), ...(deal.extraSignatures ?? [])];
+  return !docs.some(
+    (d) => d.signatureStatus === 'firmado' || PENDING_SIGNATURE_STATUSES.has(d.signatureStatus),
+  );
+}
+
 const _list   = httpsCallable<{ companyId: string; leadId: string }, { deals: DealSummary[] }>(functions, 'listLeadDeals');
 const _listCompany = httpsCallable<{ companyId: string }, { deals: DealSummary[] }>(functions, 'listCompanyDeals');
 const _get = httpsCallable<{ companyId: string; dealId: string }, { deal: DealSummary }>(functions, 'getDeal');
@@ -257,6 +275,7 @@ const _find   = httpsCallable<
 >(functions, 'findClientByIdentification');
 const _saveBuyers = httpsCallable<{ companyId: string; dealId: string; buyers: ClientInput[] }, { ok: true }>(functions, 'saveDealBuyers');
 const _cancel = httpsCallable<{ companyId: string; dealId: string; reason: string }, { ok: true }>(functions, 'cancelDeal');
+const _deleteDraft = httpsCallable<{ companyId: string; dealId: string }, { ok: true }>(functions, 'deleteDraftDeal');
 
 export async function listLeadDeals(companyId: string, leadId: string): Promise<DealSummary[]> {
   const res = await _list({ companyId, leadId });
@@ -306,6 +325,10 @@ export async function saveDealBuyers(companyId: string, dealId: string, buyers: 
 
 export async function cancelDeal(companyId: string, dealId: string, reason: string): Promise<void> {
   await _cancel({ companyId, dealId, reason });
+}
+
+export async function deleteDraftDeal(companyId: string, dealId: string): Promise<void> {
+  await _deleteDraft({ companyId, dealId });
 }
 
 const _uploadAttachment = httpsCallable<{

@@ -29,12 +29,14 @@ import { isAdminRole, isViewerRole } from '@/features/auth/types';
 import { listAdvisors, type Advisor } from '@/features/leads/services/advisors.service';
 import {
   cancelDeal,
+  canDeleteEditableDeal,
   canEditDealBuyers,
   canEditDealConditions,
   createDeal,
   DEAL_STATUS_LABELS,
   deleteDealAttachment,
   deleteDealDocument,
+  deleteDraftDeal,
   downloadDealAttachment,
   downloadDealDocument,
   fetchDealAttachmentBlob,
@@ -109,6 +111,8 @@ export function DealDetailPage() {
   const [canceling, setCanceling] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [busyCancel, setBusyCancel] = useState(false);
+  const [deletingDraft, setDeletingDraft] = useState(false);
+  const [busyDeleteDraft, setBusyDeleteDraft] = useState(false);
 
   const [preview, setPreview] = useState<{
     title: string;
@@ -364,6 +368,19 @@ export function DealDetailPage() {
     }
   };
 
+  const handleConfirmDeleteDraft = async () => {
+    if (!companyId || !deal) return;
+    setBusyDeleteDraft(true);
+    setError(null);
+    try {
+      await deleteDraftDeal(companyId, deal.id);
+      navigate('/dashboard/deals', { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo borrar el borrador.');
+      setBusyDeleteDraft(false);
+    }
+  };
+
   const handleUpload = async () => {
     if (!companyId || !deal || !file) return;
     setBusy(true);
@@ -492,6 +509,7 @@ export function DealDetailPage() {
   const editable = !readOnly && canEditDealConditions(deal.status, isAdmin);
   const canEditBuyers = !readOnly && canEditDealBuyers(deal.status, isAdmin);
   const canCancelDeal = !readOnly && deal.status !== 'anulado' && (deal.status === 'borrador' || deal.status === 'plan_listo' || isAdmin);
+  const canDeleteDraft = canDeleteEditableDeal(deal, readOnly);
   const hasPendingSignatures = [...(deal.documents ?? []), ...(deal.extraSignatures ?? [])].some(
     (d) => d.docublockDocumentId && (d.signatureStatus === 'en_firma' || d.signatureStatus === 'firmado_parcial'),
   );
@@ -1053,10 +1071,36 @@ export function DealDetailPage() {
                 </section>
               )}
 
-              {/* Anular negocio */}
-              {canCancelDeal && (
+              {/* Anular o borrar borrador */}
+              {(canCancelDeal || canDeleteDraft) && (
                 <section className="rounded-2xl border border-zinc-800/80 bg-zinc-950/40 p-3.5 text-center">
-                  {canceling ? (
+                  {deletingDraft ? (
+                    <div className="space-y-2 text-left max-w-md mx-auto">
+                      <p className="text-xs font-bold text-red-300">Confirmar eliminación del negocio</p>
+                      <p className="text-[11px] text-zinc-400">
+                        Este negocio se borrará permanentemente{deal.lot ? ` y el lote ${deal.lot.sector} · Lote ${deal.lot.lotNumber} volverá a quedar disponible` : ''}.
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busyDeleteDraft}
+                          onClick={() => void handleConfirmDeleteDraft()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
+                        >
+                          {busyDeleteDraft ? <Loader2 size={11} className="animate-spin" /> : <Trash2 size={11} />}
+                          Confirmar borrado
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyDeleteDraft}
+                          onClick={() => setDeletingDraft(false)}
+                          className="px-2 py-1 text-xs text-zinc-500 hover:text-zinc-300"
+                        >
+                          Volver
+                        </button>
+                      </div>
+                    </div>
+                  ) : canceling ? (
                     <div className="space-y-2 text-left max-w-md mx-auto">
                       <p className="text-xs font-bold text-red-300">Confirmar anulación del negocio</p>
                       {hasPendingSignatures && (
@@ -1098,13 +1142,26 @@ export function DealDetailPage() {
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setCanceling(true)}
-                      className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-red-400 transition"
-                    >
-                      <Ban size={12} /> Anular este negocio
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-4">
+                      {canDeleteDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingDraft(true)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-400 hover:text-red-300 transition"
+                        >
+                          <Trash2 size={12} /> Borrar negocio
+                        </button>
+                      )}
+                      {canCancelDeal && (
+                        <button
+                          type="button"
+                          onClick={() => setCanceling(true)}
+                          className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-red-400 transition"
+                        >
+                          <Ban size={12} /> Anular este negocio
+                        </button>
+                      )}
+                    </div>
                   )}
                 </section>
               )}
