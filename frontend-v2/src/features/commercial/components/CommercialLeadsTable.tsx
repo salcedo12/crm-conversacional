@@ -374,7 +374,7 @@ export function CommercialLeadsTable({
 
                 {/* Estado de Ficha & Último Seguimiento */}
                 <div className="pt-0.5 min-w-0">
-                  {lead.hasFicha ? (
+                  {lead.hasFicha || lead.hadPeriodFollowUp ? (
                     <div className="text-xs text-zinc-300 flex items-center gap-1.5 flex-wrap min-w-0">
                       {lead.status === 'lost' || lead.pipelineStage?.startsWith('no_interesado') ? (
                         <>
@@ -388,18 +388,18 @@ export function CommercialLeadsTable({
                       ) : (
                         <>
                           <span className="text-emerald-400 font-semibold flex items-center gap-1 shrink-0">
-                            <CheckCircle2 size={13} className="shrink-0" /> Con Ficha:
+                            <CheckCircle2 size={13} className="shrink-0" /> {lead.hadPeriodFollowUp ? 'Con Ficha en Rango:' : 'Con Ficha:'}
                           </span>
                           <span className="text-zinc-200 font-medium">
-                            {lead.lastFollowUpAction ? `[${lead.lastFollowUpAction}]` : 'Última gestión'}
+                            {lead.periodFollowUpAction || lead.lastFollowUpAction ? `[${lead.periodFollowUpAction || lead.lastFollowUpAction}]` : 'Última gestión'}
                           </span>
                         </>
                       )}
-                      {lead.lastFollowUpDate && (
-                        <span className="text-zinc-400 text-[11px] font-medium shrink-0">· {lead.lastFollowUpDate}</span>
+                      {(lead.periodFollowUpDate || lead.lastFollowUpDate) && (
+                        <span className="text-zinc-400 text-[11px] font-medium shrink-0">· {lead.periodFollowUpDate || lead.lastFollowUpDate}</span>
                       )}
-                      {lead.lastFollowUpAuthor && (
-                        <span className="text-zinc-500 text-[11px] truncate max-w-[130px]">por {lead.lastFollowUpAuthor}</span>
+                      {(lead.periodFollowUpAuthor || lead.lastFollowUpAuthor) && (
+                        <span className="text-zinc-500 text-[11px] truncate max-w-[130px]">por {lead.periodFollowUpAuthor || lead.lastFollowUpAuthor}</span>
                       )}
 
                       {/* Botón Acordeón de Bitácoras */}
